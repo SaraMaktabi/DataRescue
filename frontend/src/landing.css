@@ -59,6 +59,8 @@
   font-weight: 500;
 }
 .landing-action:hover { background: #ff5f681a; }
+.landing-copy .landing-action { background: var(--landing-red); color: #21070b; font-weight: 700; }
+.landing-copy .landing-action:hover { background: #ff8088; }
 .pipeline-feature { width: min(100%, 1280px); margin: auto; padding: 10px clamp(14px, 5vw, 66px) clamp(56px, 9vw, 120px); scroll-margin-top: 20px; }
 .pipeline-window { position: relative; isolation: isolate; overflow: hidden; min-height: 430px; border: 1px solid #ffffff4a; border-radius: 22px; background: #0c090a; }
 .pipeline-window-top { display: flex; position: relative; z-index: 1; justify-content: space-between; padding: 11px 22px; border-bottom: 1px solid #ffffff36; color: #ddd2d3; background: #0c090a70; }
@@ -69,15 +71,70 @@
 .pipeline-window-copy ul { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0; margin: 24px 0 0; list-style: none; color: #ffabb1; font-size: .875rem; }
 .pipeline-glass { position: absolute; inset: 0; overflow: hidden; pointer-events: none; background: radial-gradient(ellipse at 77% 70%, #b50d283b, transparent 55%); }
 .pipeline-glass::after { position: absolute; inset: 0; content: ""; background: linear-gradient(90deg, #0c090a 4%, #0c090ae0 33%, transparent 70%); }
-.alert-feature { width: min(100%, 1280px); margin: auto; padding-bottom: clamp(24px, 5vw, 72px); }
-.alert-feature a, .alert-feature img { display: block; }
+.alert-scroll { height: 190svh; }
+.alert-scene {
+  --push: 0;
+  --reveal: 0;
+  position: sticky;
+  top: 0;
+  display: grid;
+  place-items: center;
+  height: 100svh;
+  overflow: clip;
+}
+.alert-feature {
+  position: relative;
+  grid-area: 1 / 1;
+  width: min(100%, 1280px, 165svh);
+  margin: 0;
+  transform: translateX(calc(-100vw * var(--push)));
+}
 .alert-feature img {
+  display: block;
   width: 100%;
   height: auto;
-  mix-blend-mode: screen;
-  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent),
-    linear-gradient(0deg, transparent, #000 8%, #000 92%, transparent);
-  mask-composite: intersect;
+  mask-image: linear-gradient(to top, transparent, #000 7%);
+}
+.alert-pressure {
+  position: absolute;
+  inset: 24% 46% 26% 29%;
+  pointer-events: none;
+  opacity: clamp(0, calc(var(--push) * 6), .85);
+}
+.alert-pressure i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(12px, 3.4vw, 48px);
+  height: 50%;
+  border: 1px solid #ff878977;
+  background: linear-gradient(155deg, #ff6b6c10, #ec1a3b50);
+  box-shadow: 0 0 16px #ff27383a;
+  transform: translate(calc(-50% + var(--offset) * clamp(11px, 2.7vw, 36px) - var(--push) * 38px), -50%)
+    rotate(calc(var(--offset) * 7deg - var(--push) * 9deg));
+}
+.alert-reveal {
+  position: relative;
+  grid-area: 1 / 1;
+  width: min(100%, 860px);
+  padding: 32px 22px;
+  text-align: center;
+  opacity: var(--reveal);
+  transform: translateY(calc(38px * (1 - var(--reveal))));
+  pointer-events: none;
+}
+.alert-reveal:focus-within { opacity: 1; transform: none; }
+.alert-scene:has(.alert-reveal:focus-within) .alert-feature { opacity: 0; }
+.alert-reveal h2 { margin: 12px 0 18px; font-size: clamp(2rem, 5vw, 4rem); font-weight: 400; line-height: 1.06; letter-spacing: -.052em; }
+.alert-reveal p:not(.landing-kicker) { max-width: 43ch; margin: auto; color: #d4cacc; line-height: 1.7; }
+.alert-scene[data-revealed] .alert-reveal a, .alert-reveal:focus-within a { pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .alert-scroll { height: auto; }
+  .alert-scene { position: static; height: auto; }
+  .alert-feature, .alert-reveal { grid-area: auto; opacity: 1; transform: none; }
+  .alert-pressure { display: none; }
+  .alert-reveal { padding-bottom: 64px; }
+  .alert-reveal a { pointer-events: auto; }
 }
 .pipeline-glass i { position: absolute; left: 75%; top: 87%; width: clamp(75px, 11vw, 150px); height: clamp(145px, 20vw, 225px); margin: -100px 0 0 -50px; border: 1px solid #ffb3ae98; border-radius: 4px; background: linear-gradient(135deg, #fb5b6640, #ad0b2c5c 65%, #fa4c3d9c); box-shadow: inset 0 0 17px #ff82682a, 0 0 20px #ee20382b; transform: rotate(var(--angle)) translateY(clamp(-230px, -20vw, -130px)) skewX(-17deg); }
 @media (max-width: 899px) {

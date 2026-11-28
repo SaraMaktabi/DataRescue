@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 const streams = ['#ff3949', '#c91631', '#ff876c', '#ee4963', '#ffb084', '#a92740',
   '#ff5661', '#f22543', '#ff7962', '#b33754', '#ff9b81', '#ff344b']
 const merge = 0.72
 
-function position(x, index, time) {
+function position(x: number, index: number, time: number) {
   if (x >= merge) return 0
   const remaining = 1 - x / merge
   const envelope = Math.sin(remaining * Math.PI / 2) ** 1.5
@@ -14,18 +14,19 @@ function position(x, index, time) {
 }
 
 export default function PipelineFlow() {
-  const ref = useRef(null)
+  const ref = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
-    const canvas = ref.current
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    const context = ref.current?.getContext('2d')
+    if (!context) return
+    const ctx = context
+    const canvas = ctx.canvas
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
-    let frame
-    let width
-    let height
+    let frame = 0
+    let width = 0
+    let height = 0
 
-    function draw(time) {
+    function draw(time: number) {
       const center = height * .5
       const amplitude = height * .45
       ctx.clearRect(0, 0, width, height)
@@ -78,7 +79,7 @@ export default function PipelineFlow() {
       ctx.shadowBlur = 0
     }
 
-    function animate(now) {
+    function animate(now: number) {
       draw(now / 1000)
       frame = requestAnimationFrame(animate)
     }

@@ -1,8 +1,9 @@
-import React from 'react'
+import type { CSSProperties } from 'react'
 import '@fontsource-variable/manrope/wght.css'
 import prevynSymbol from './assets/prevyn-symbol.png'
 import prevynWordmark from './assets/prevyn-wordmark.png'
 import PipelineFlow from './PipelineFlow'
+import AlertTransition from './AlertTransition'
 import './landing.css'
 
 export default function Landing() {
@@ -30,7 +31,7 @@ export default function Landing() {
       <div className="pipeline-window">
         <div className="pipeline-window-top" aria-hidden="true"><span>○ ○ ○</span><span>✦</span></div>
         <div className="pipeline-glass" aria-hidden="true">
-          {Array.from({ length: 13 }, (_, index) => <i key={index} style={{ '--angle': `${-90 + index * 15}deg` }} />)}
+          {Array.from({ length: 13 }, (_, index) => <i key={index} style={{ '--angle': `${-90 + index * 15}deg` } as CSSProperties} />)}
         </div>
         <div className="pipeline-window-copy">
           <h2 id="pipeline-feature-title">De la donnée brute<br />à l’alerte.</h2>
@@ -39,10 +40,6 @@ export default function Landing() {
         </div>
       </div>
     </section>
-    <section className="alert-feature" aria-label="Analyse des alertes">
-      <a href="#supervision" aria-label="Repérez le signal. Comprenez l’alerte. Explorer les alertes.">
-        <img src="/alert-prevyn-reference.png" alt="" loading="lazy" width="1672" height="941" />
-      </a>
-    </section>
+    <AlertTransition />
   </div>
 }
