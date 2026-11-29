@@ -45,31 +45,50 @@ def read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(stream))
 
 
-def load_diagnostics(history_path: Path, expected_sha256: str | None) -> dict:
+def verified_history(history_path: Path, expected_sha256: str | None) -> list[dict]:
     try:
         contents = history_path.read_bytes()
     except FileNotFoundError:
-        return {}
+        return []
     if hashlib.sha256(contents).hexdigest() != expected_sha256:
-        return {}
-
-    diagnostics = {}
+        return []
     with io.StringIO(contents.decode("utf-8-sig"), newline="") as stream:
-        for row in csv.DictReader(stream):
-            rule = SIMULATED_DIAGNOSES.get(row.get("simulated_cause"))
-            if row.get("failed") != "1" or rule is None:
-                continue
-            cause, check, evidence = rule
-            diagnostics[row["run_id"]] = {
-                "cause": cause, "evidence": evidence.format_map(row), "check": check,
+        return list(csv.DictReader(stream))
+
+
+def load_prevention(history_path: Path, expected_sha256: str | None) -> dict:
+    plans = {}
+    for row in verified_history(history_path, expected_sha256):
+        if not row["volume_delta_pct"] or float(row["volume_delta_pct"]) < 50:
+            continue
+        limit = int(row["memory_limit_mb"])
+        plans[row["run_id"]] = {
+            "input_rows": int(row["input_rows"]),
+            "volume_mean_7d": float(row["volume_mean_7d"]),
+            "volume_delta_pct": float(row["volume_delta_pct"]),
+            "old_limit_mb": limit,
+            "new_limit_mb": (3 * limit + 1) // 2,
+        }
+    return plans
+
+
+def load_diagnostics(history_path: Path, expected_sha256: str | None) -> dict:
+    diagnostics = {}
+    for row in verified_history(history_path, expected_sha256):
+        rule = SIMULATED_DIAGNOSES.get(row.get("simulated_cause"))
+        if row.get("failed") != "1" or rule is None:
+            continue
+        cause, check, evidence = rule
+        diagnostics[row["run_id"]] = {
+            "cause": cause, "evidence": evidence.format_map(row), "check": check,
+        }
+        if row["simulated_cause"] == "memory_pressure":
+            limit = int(row["memory_limit_mb"])
+            diagnostics[row["run_id"]]["repair"] = {
+                "old_limit_mb": limit,
+                "new_limit_mb": (3 * limit + 1) // 2,
+                "observed_peak_mb": float(row["observed_peak_memory_mb"]),
             }
-            if row["simulated_cause"] == "memory_pressure":
-                limit = int(row["memory_limit_mb"])
-                diagnostics[row["run_id"]]["repair"] = {
-                    "old_limit_mb": limit,
-                    "new_limit_mb": (3 * limit + 1) // 2,
-                    "observed_peak_mb": float(row["observed_peak_memory_mb"]),
-                }
     return diagnostics
 
 
@@ -99,8 +118,7 @@ def analyze_failure(run_id: str) -> dict:
         raise HTTPException(503, str(exc)) from exc
 
 
-def repair_events(experiment_id: str) -> dict:
-    path = DATA / "repair_audit.sqlite"
+def repair_events(path: Path, experiment_id: str) -> dict:
     if not path.exists():
         return {}
     with closing(sqlite3.connect(path)) as database:
@@ -133,7 +151,11 @@ def simulate_repair(run_id: str, confirmation: RepairConfirmation) -> dict:
         "confirmed_at": datetime.now(timezone.utc).isoformat(),
         "headroom_mb": headroom,
     }
-    with closing(sqlite3.connect(DATA / "repair_audit.sqlite")) as database, database:
+    return store_event(DATA / "repair_audit.sqlite", experiment_id, run_id, event)
+
+
+def store_event(path: Path, experiment_id: str, run_id: str, event: dict) -> dict:
+    with closing(sqlite3.connect(path)) as database, database:
         database.execute("""
             CREATE TABLE IF NOT EXISTS repair_audit (
                 experiment_id TEXT NOT NULL,
@@ -153,6 +175,22 @@ def simulate_repair(run_id: str, confirmation: RepairConfirmation) -> dict:
     return json.loads(stored)
 
 
+@app.post("/api/prevention/{run_id}")
+def confirm_prevention(run_id: str, confirmation: RepairConfirmation) -> dict:
+    report, predictions = read_experiment()
+    if not any(row["run_id"] == run_id and row["selected_alert"] == "1" for row in predictions):
+        raise HTTPException(404, "Alerte introuvable dans le test.")
+    experiment_id = report.get("input_sha256")
+    plan = load_prevention(DATA / "mon_test.csv", experiment_id).get(run_id)
+    if plan is None:
+        raise HTTPException(409, "Le volume entrant ne justifie pas cette proposition.")
+    return store_event(DATA / "prevention_audit.sqlite", experiment_id, run_id, {
+        **plan,
+        "action": "preventive_memory_simulation",
+        "confirmed_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
 @app.get("/api/dashboard")
 def dashboard() -> dict:
     report, predictions = read_experiment()
@@ -166,6 +204,7 @@ def dashboard() -> dict:
     except FileNotFoundError:
         comparison = []
     diagnostics = load_diagnostics(DATA / "mon_test.csv", report.get("input_sha256"))
+    prevention = load_prevention(DATA / "mon_test.csv", report.get("input_sha256"))
 
     return {
         "period": report["splits"]["test"],
@@ -177,6 +216,7 @@ def dashboard() -> dict:
                 "score": float(row["failure_score"]), "alert": row["selected_alert"] == "1",
                 "failed": row["failed"] == "1",
                 "diagnostic": diagnostics.get(row["run_id"]) if row["failed"] == "1" else None,
+                "prevention": prevention.get(row["run_id"]) if row["selected_alert"] == "1" else None,
             }
             for row in predictions
         ],
@@ -185,7 +225,8 @@ def dashboard() -> dict:
             for row in explanations
         },
         "comparison": comparison,
-        "repair_events": repair_events(report.get("input_sha256")),
+        "repair_events": repair_events(DATA / "repair_audit.sqlite", report.get("input_sha256")),
+        "prevention_events": repair_events(DATA / "prevention_audit.sqlite", report.get("input_sha256")),
     }
 
 

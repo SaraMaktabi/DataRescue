@@ -11,8 +11,11 @@ type Prediction = {
   alert: boolean
   failed: boolean
   diagnostic?: { cause: string; evidence: string; check: string; repair?: RepairPlan } | null
+  prevention?: PreventionPlan | null
 }
 
+type PreventionPlan = { input_rows: number; volume_mean_7d: number; volume_delta_pct: number; old_limit_mb: number; new_limit_mb: number }
+type PreventionEvent = PreventionPlan & { confirmed_at: string }
 type RepairPlan = { old_limit_mb: number; new_limit_mb: number; observed_peak_mb: number }
 type RepairEvent = RepairPlan & { confirmed_at: string; headroom_mb: number }
 type LlmResult = { cause: string; evidence: string | null; check: string | null; model?: string }
@@ -42,6 +45,7 @@ type DashboardData = {
   explanations: Partial<Record<string, string[]>>
   comparison: ModelComparison[]
   repair_events?: Record<string, RepairEvent>
+  prevention_events?: Record<string, PreventionEvent>
 }
 
 type ActivityTotals = { alerts: number; failures: number }
@@ -130,6 +134,44 @@ type DetailProps = {
   explanation?: string[]
   repairEvent?: RepairEvent
   onRepair: (event: RepairEvent) => void
+  preventionEvent?: PreventionEvent
+  onPrevention: (event: PreventionEvent) => void
+}
+
+function Prevention({ runId, plan, event, onConfirm }: {
+  runId: string; plan: PreventionPlan; event?: PreventionEvent; onConfirm: (event: PreventionEvent) => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function confirm() {
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/prevention/${encodeURIComponent(runId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmed: true }),
+      })
+      if (!response.ok) throw new Error()
+      onConfirm(await response.json() as PreventionEvent)
+    } catch {
+      setError('Impossible d’enregistrer la décision. Réessaie.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <div className="preventive-plan">
+    <h3>Prévention simulée</h3>
+    <p>{number.format(plan.input_rows)} lignes reçues, soit +{number.format(plan.volume_delta_pct)} % par rapport à la moyenne des sept exécutions précédentes.</p>
+    <p>Mémoire proposée · {number.format(plan.old_limit_mb)} → {number.format(plan.new_limit_mb)} Mo</p>
+    {event ? <p role="status">Décision simulée enregistrée le {new Date(event.confirmed_at).toLocaleString('fr-FR')}.</p>
+      : <div className="repair-actions"><button disabled={pending} onClick={() => void confirm()}>
+        {pending ? 'Enregistrement…' : 'Valider la prévention simulée'}
+      </button></div>}
+    {error && <p role="alert">{error}</p>}
+  </div>
 }
 
 function Repair({ runId, plan, event, onRepair }: {
@@ -216,7 +258,7 @@ function LlmAnalysis({ runId }: { runId: string }) {
   </section>
 }
 
-function Detail({ row, threshold, explanation, repairEvent, onRepair }: DetailProps) {
+function Detail({ row, threshold, explanation, repairEvent, onRepair, preventionEvent, onPrevention }: DetailProps) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [])
 
@@ -243,6 +285,8 @@ function Detail({ row, threshold, explanation, repairEvent, onRepair }: DetailPr
             <meter min="0" max="1" value={row.score} aria-label="Score de risque" />
           </div>
           <p>Seuil {score.format(threshold)} · {row.alert ? 'Alerte émise' : 'Aucune alerte'}</p>
+          {row.prevention && <Prevention runId={row.run_id} plan={row.prevention}
+            event={preventionEvent} onConfirm={onPrevention} />}
         </section>
         <section className="panel execution-card execution-outcome" aria-labelledby="outcome-title">
           <h2 id="outcome-title">Après · résultat simulé</h2>
@@ -329,6 +373,7 @@ function Dashboard({ data, view, runId }: { data: DashboardData; view: Dashboard
   const [page, setPage] = useState(0)
   const selected = runId === undefined ? undefined : data.predictions.find(row => row.run_id === runId)
   const [repairEvents, setRepairEvents] = useState(data.repair_events ?? {})
+  const [preventionEvents, setPreventionEvents] = useState(data.prevention_events ?? {})
   const contextualRows = useMemo(() => data.predictions.filter(row =>
     (!day || row.date === day) && (!filter || outcome(row) === filter),
   ), [data.predictions, day, filter])
@@ -371,7 +416,9 @@ function Dashboard({ data, view, runId }: { data: DashboardData; view: Dashboard
       {runId !== undefined ? (
         selected ? <Detail key={selected.run_id} row={selected} threshold={data.threshold}
           explanation={data.explanations[selected.run_id]} repairEvent={repairEvents[selected.run_id]}
-          onRepair={event => setRepairEvents(previous => ({ ...previous, [selected.run_id]: event }))} />
+          onRepair={event => setRepairEvents(previous => ({ ...previous, [selected.run_id]: event }))}
+          preventionEvent={preventionEvents[selected.run_id]}
+          onPrevention={event => setPreventionEvents(previous => ({ ...previous, [selected.run_id]: event }))} />
           : <section className="panel execution-card"><h1>Exécution introuvable</h1><p><a href="#executions">Retour aux exécutions</a></p></section>
       ) : <>
       <header className="intro">
