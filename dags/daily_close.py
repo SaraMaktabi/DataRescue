@@ -233,9 +233,15 @@ def gold_reconciliation_check(**context) -> dict:
 
 
 def lineage_update(**context) -> dict:
-    """STUB — à implémenter : mise à jour du graphe NetworkX."""
-    log.info("TODO: lineage_update (stub)")
-    return {"status": "stub"}
+    """Met à jour le graphe de lignage NetworkX."""
+    from src.lineage.graph import build_lineage_graph, save_graph
+    from src.utils.logging import get_logger
+
+    log = get_logger("dag_lineage")
+    g = build_lineage_graph()
+    save_graph(g)
+    log.info("Lignage mis à jour : %d nœuds, %d arêtes", g.number_of_nodes(), g.number_of_edges())
+    return {"nodes": g.number_of_nodes(), "edges": g.number_of_edges()}
 
 
 def report_export(**context) -> dict:
