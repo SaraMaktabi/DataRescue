@@ -145,6 +145,9 @@ tbody tr:hover { background: #f4f4f5; }
 .factors code { color: var(--mint); white-space: nowrap; }
 .diagnostic { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
 .diagnostic p { margin: 6px 0 0; font-size: .875rem; }
+.repair-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.repair-actions button { min-height: 40px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-weight: 700; }
+.repair-actions .repair-primary { border-color: var(--accent); background: var(--accent); color: #fff; }
 .comparison p { margin-top: 6px; }
 .model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
 .model { background: #faf8f8; border: 1px solid var(--line); padding: 14px; border-radius: 10px; }

@@ -4,10 +4,15 @@ import csv
 import hashlib
 import io
 import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
@@ -56,16 +61,86 @@ def load_diagnostics(history_path: Path, expected_sha256: str | None) -> dict:
             diagnostics[row["run_id"]] = {
                 "cause": cause, "evidence": evidence.format_map(row), "check": check,
             }
+            if row["simulated_cause"] == "memory_pressure":
+                limit = int(row["memory_limit_mb"])
+                diagnostics[row["run_id"]]["repair"] = {
+                    "old_limit_mb": limit,
+                    "new_limit_mb": (3 * limit + 1) // 2,
+                    "observed_peak_mb": float(row["observed_peak_memory_mb"]),
+                }
     return diagnostics
 
 
-@app.get("/api/dashboard")
-def dashboard() -> dict:
+def read_experiment() -> tuple[dict, list[dict]]:
     try:
         report = json.loads((EXPERIMENT / "report.json").read_text(encoding="utf-8"))
         predictions = read_csv(EXPERIMENT / "test_predictions.csv")
     except FileNotFoundError as exc:
         raise HTTPException(503, "Le rapport XGBoost et les prédictions du test sont requis.") from exc
+    return report, predictions
+
+
+class RepairConfirmation(BaseModel):
+    confirmed: Literal[True]
+
+
+def repair_events(experiment_id: str) -> dict:
+    path = DATA / "repair_audit.sqlite"
+    if not path.exists():
+        return {}
+    with closing(sqlite3.connect(path)) as database:
+        if not database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'repair_audit'"
+        ).fetchone():
+            return {}
+        return {
+            run_id: json.loads(event) for run_id, event in database.execute(
+                "SELECT run_id, event FROM repair_audit WHERE experiment_id = ?", (experiment_id,),
+            )
+        }
+
+
+@app.post("/api/repairs/{run_id}")
+def simulate_repair(run_id: str, confirmation: RepairConfirmation) -> dict:
+    report, predictions = read_experiment()
+    if not any(row["run_id"] == run_id and row["failed"] == "1" for row in predictions):
+        raise HTTPException(404, "Panne introuvable dans le test.")
+    experiment_id = report.get("input_sha256")
+    diagnostics = load_diagnostics(DATA / "mon_test.csv", experiment_id)
+    plan = diagnostics.get(run_id, {}).get("repair")
+    if plan is None:
+        raise HTTPException(409, "Aucune relance mémoire disponible pour cette panne.")
+
+    headroom = round(plan["new_limit_mb"] - plan["observed_peak_mb"], 2)
+    event = {
+        **plan,
+        "action": "memory_retry_simulation",
+        "confirmed_at": datetime.now(timezone.utc).isoformat(),
+        "headroom_mb": headroom,
+    }
+    with closing(sqlite3.connect(DATA / "repair_audit.sqlite")) as database, database:
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS repair_audit (
+                experiment_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                event TEXT NOT NULL,
+                PRIMARY KEY (experiment_id, run_id)
+            )
+        """)
+        database.execute(
+            "INSERT INTO repair_audit VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (experiment_id, run_id, json.dumps(event)),
+        )
+        stored, = database.execute(
+            "SELECT event FROM repair_audit WHERE experiment_id = ? AND run_id = ?",
+            (experiment_id, run_id),
+        ).fetchone()
+    return json.loads(stored)
+
+
+@app.get("/api/dashboard")
+def dashboard() -> dict:
+    report, predictions = read_experiment()
 
     try:
         explanations = read_csv(EXPERIMENT / "shap_alerts.csv")
@@ -95,6 +170,7 @@ def dashboard() -> dict:
             for row in explanations
         },
         "comparison": comparison,
+        "repair_events": repair_events(report.get("input_sha256")),
     }
 
 

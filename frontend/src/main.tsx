@@ -10,8 +10,11 @@ type Prediction = {
   score: number
   alert: boolean
   failed: boolean
-  diagnostic?: { cause: string; evidence: string; check: string } | null
+  diagnostic?: { cause: string; evidence: string; check: string; repair?: RepairPlan } | null
 }
+
+type RepairPlan = { old_limit_mb: number; new_limit_mb: number; observed_peak_mb: number }
+type RepairEvent = RepairPlan & { confirmed_at: string; headroom_mb: number }
 
 type Metrics = {
   true_positives: number
@@ -37,6 +40,7 @@ type DashboardData = {
   predictions: Prediction[]
   explanations: Partial<Record<string, string[]>>
   comparison: ModelComparison[]
+  repair_events?: Record<string, RepairEvent>
 }
 
 type ActivityTotals = { alerts: number; failures: number }
@@ -122,9 +126,59 @@ type DetailProps = {
   threshold: number
   explanation?: string[]
   close: () => void
+  repairEvent?: RepairEvent
+  onRepair: (event: RepairEvent) => void
 }
 
-function Detail({ row, threshold, explanation, close }: DetailProps) {
+function Repair({ runId, plan, event, onRepair }: {
+  runId: string; plan: RepairPlan; event?: RepairEvent; onRepair: (event: RepairEvent) => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit() {
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/repairs/${encodeURIComponent(runId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmed: true }),
+      })
+      if (!response.ok) throw new Error('La simulation n’a pas pu être enregistrée. Réessaie.')
+      onRepair(await response.json() as RepairEvent)
+      setConfirming(false)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Simulation indisponible.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <section className="diagnostic" aria-labelledby="repair-title">
+    <h3 id="repair-title">Relance simulée</h3>
+    <p>Limite mémoire proposée de {number.format(plan.new_limit_mb)} Mo (au lieu de {number.format(plan.old_limit_mb)} Mo).</p>
+    {event ? <div role="status">
+      <p><strong>{event.headroom_mb >= 0 ? 'Pic historique couvert' : 'Limite insuffisante'}</strong></p>
+      <p>Pic enregistré de {number.format(event.observed_peak_mb)} Mo, marge simulée de {number.format(event.headroom_mb)} Mo.</p>
+      <p className="muted-text">Décision enregistrée le {new Date(event.confirmed_at).toLocaleString('fr-FR')}.</p>
+    </div> : <>
+      <p className="muted-text">La simulation compare le pic enregistré à la nouvelle limite. Aucune tâche réelle n’est relancée.</p>
+      <div className="repair-actions">
+        {confirming ? <>
+          <button className="repair-primary" disabled={pending} onClick={() => void submit()}>
+            {pending ? 'Simulation en cours…' : 'Confirmer la simulation'}
+          </button>
+          <button disabled={pending} onClick={() => { setConfirming(false); setError('') }}>Annuler</button>
+        </> : <button className="repair-primary" onClick={() => setConfirming(true)}>Préparer la relance</button>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </section>
+}
+
+function Detail({ row, threshold, explanation, close, repairEvent, onRepair }: DetailProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const panel = dialog.current
@@ -173,6 +227,8 @@ function Detail({ row, threshold, explanation, close }: DetailProps) {
           ) : <p className="muted-text">Cause indéterminée</p>}
         </section>
       )}
+      {row.diagnostic?.repair && <Repair runId={row.run_id} plan={row.diagnostic.repair}
+        event={repairEvent} onRepair={onRepair} />}
       </div>
     </dialog>
   )
@@ -217,6 +273,7 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
   const [sortBy, setSortBy] = useState('date')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Prediction | null>(null)
+  const [repairEvents, setRepairEvents] = useState(data.repair_events ?? {})
   const contextualRows = useMemo(() => data.predictions.filter(row =>
     (!day || row.date === day) && (!filter || outcome(row) === filter),
   ), [data.predictions, day, filter])
@@ -349,7 +406,9 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
               </div>
             </section>}
       {view === '#executions' && selected && (
-        <Detail row={selected} threshold={data.threshold} explanation={data.explanations[selected.run_id]}
+        <Detail key={selected.run_id} row={selected} threshold={data.threshold}
+          explanation={data.explanations[selected.run_id]} repairEvent={repairEvents[selected.run_id]}
+          onRepair={event => setRepairEvents(previous => ({ ...previous, [selected.run_id]: event }))}
           close={() => setSelected(null)} />
       )}
     </main>
