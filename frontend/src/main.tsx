@@ -10,6 +10,7 @@ type Prediction = {
   score: number
   alert: boolean
   failed: boolean
+  diagnostic?: { cause: string; evidence: string; check: string } | null
 }
 
 type Metrics = {
@@ -177,6 +178,18 @@ function Detail({ row, threshold, explanation, close, panelRef }: DetailProps) {
           return <li key={item}><span>{factors[name] ?? name}</span>{match && <code>{match[2]}</code>}</li>
         })}</ol>
       ) : <p className="muted-text">Aucune explication enregistrée pour cette exécution.</p>}
+      {row.failed && (
+        <section className="diagnostic" aria-labelledby="diagnostic-title">
+          <h3 id="diagnostic-title">Diagnostic après exécution</h3>
+          {row.diagnostic ? (
+            <>
+              <strong>{row.diagnostic.cause}</strong>
+              <p className="muted-text">{row.diagnostic.evidence}</p>
+              <p>{row.diagnostic.check}</p>
+            </>
+          ) : <p className="muted-text">Cause indéterminée</p>}
+        </section>
+      )}
     </aside>
   )
 }

@@ -133,6 +133,8 @@ tbody tr:hover { background: #fbf4f5; }
 .factors { list-style: none; padding: 0; margin: 8px 0 0; }
 .factors li { display: flex; gap: 6px; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: .875rem; }
 .factors code { color: var(--mint); white-space: nowrap; }
+.diagnostic { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.diagnostic p { margin: 6px 0 0; font-size: .875rem; }
 .empty-detail { color: var(--dim); }
 .comparison p { margin-top: 6px; }
 .model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
