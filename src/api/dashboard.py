@@ -14,6 +14,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
 EXPERIMENT = DATA / "xgb_detection"
@@ -82,6 +84,19 @@ def read_experiment() -> tuple[dict, list[dict]]:
 
 class RepairConfirmation(BaseModel):
     confirmed: Literal[True]
+
+
+@app.post("/api/diagnostics/{run_id}/analysis")
+def analyze_failure(run_id: str) -> dict:
+    report, predictions = read_experiment()
+    row = next((row for row in predictions if row["run_id"] == run_id and row["failed"] == "1"), None)
+    if row is None:
+        raise HTTPException(404, "Panne introuvable dans le test.")
+    diagnosis = load_diagnostics(DATA / "mon_test.csv", report.get("input_sha256")).get(run_id)
+    try:
+        return analyze(row["task_id"], diagnosis)
+    except DiagnosisUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 def repair_events(experiment_id: str) -> dict:

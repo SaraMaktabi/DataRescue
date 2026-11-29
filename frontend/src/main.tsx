@@ -15,6 +15,7 @@ type Prediction = {
 
 type RepairPlan = { old_limit_mb: number; new_limit_mb: number; observed_peak_mb: number }
 type RepairEvent = RepairPlan & { confirmed_at: string; headroom_mb: number }
+type LlmResult = { cause: string; evidence: string | null; check: string | null; model?: string }
 
 type Metrics = {
   true_positives: number
@@ -69,6 +70,7 @@ const factors: Record<string, string> = {
   input_rows: 'Nombre de lignes',
   volume_mean_7d: 'Volume moyen sur 7 jours',
   is_month_end: 'Fin de mois',
+  arrival_delay_min: 'Retard d’arrivée (min)',
   file_size_mb: 'Taille du fichier (Mo)',
   day_of_week: 'Jour de la semaine',
   task_id_reconcile: 'Identité de la tâche',
@@ -77,6 +79,7 @@ const number = new Intl.NumberFormat('fr-FR')
 const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 })
 const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
 const date = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const fullDate = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' })
 const outcome = (row: Prediction): keyof typeof outcomes =>
   row.alert ? (row.failed ? 'detected' : 'false') : (row.failed ? 'missed' : 'success')
 const pageSize = 8
@@ -125,7 +128,6 @@ type DetailProps = {
   row: Prediction
   threshold: number
   explanation?: string[]
-  close: () => void
   repairEvent?: RepairEvent
   onRepair: (event: RepairEvent) => void
 }
@@ -156,8 +158,8 @@ function Repair({ runId, plan, event, onRepair }: {
     }
   }
 
-  return <section className="diagnostic" aria-labelledby="repair-title">
-    <h3 id="repair-title">Relance simulée</h3>
+  return <section className="panel execution-card" aria-labelledby="repair-title">
+    <h2 id="repair-title">Relance simulée</h2>
     <p>Limite mémoire proposée de {number.format(plan.new_limit_mb)} Mo (au lieu de {number.format(plan.old_limit_mb)} Mo).</p>
     {event ? <div role="status">
       <p><strong>{event.headroom_mb >= 0 ? 'Pic historique couvert' : 'Limite insuffisante'}</strong></p>
@@ -178,59 +180,103 @@ function Repair({ runId, plan, event, onRepair }: {
   </section>
 }
 
-function Detail({ row, threshold, explanation, close, repairEvent, onRepair }: DetailProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const panel = dialog.current
-    panel?.showModal()
-    return () => panel?.close()
-  }, [])
+function LlmAnalysis({ runId }: { runId: string }) {
+  const [result, setResult] = useState<LlmResult | null>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function analyze() {
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/diagnostics/${encodeURIComponent(runId)}/analysis`, { method: 'POST' })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.detail)
+      setResult(body as LlmResult)
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message ? reason.message : 'Analyse LLM indisponible.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <section className="panel execution-card execution-assistant" aria-labelledby="llm-title">
+    <h2 id="llm-title">Analyse LLM</h2>
+    {result ? <div role="status">
+      <p><strong>{result.cause}</strong></p>
+      {result.evidence && <p className="muted-text">{result.evidence}</p>}
+      {result.check && <p>{result.check}</p>}
+      {result.model && <p className="muted-text">Modèle · {result.model}</p>}
+    </div> : <div className="repair-actions">
+      <button disabled={pending} onClick={() => void analyze()}>
+        {pending ? 'Analyse en cours…' : 'Analyser la panne'}
+      </button>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+  </section>
+}
+
+function Detail({ row, threshold, explanation, repairEvent, onRepair }: DetailProps) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [])
 
   return (
-    <dialog className="panel detail" aria-labelledby="detail-title" ref={dialog}
-      onCancel={event => { event.preventDefault(); close() }}
-      onClick={event => { if (event.target === event.currentTarget) close() }}>
-      <div className="detail-content">
-      <div className="section-heading">
-        <span className="eyebrow">Détail de l’exécution</span>
-        <button className="close" aria-label="Fermer le détail" onClick={close}>×</button>
-      </div>
-      <h2 id="detail-title">{taskNames[row.task] ?? row.task}</h2>
-      <p className="run-id">{row.run_id}</p>
-      <Badge row={row} />
-      <div className="timeline">
-        <div><span className="eyebrow">Avant · score XGBoost</span><strong className="detail-score">{score.format(row.score)}</strong>
+    <article className="execution-detail" aria-labelledby="execution-title">
+      <nav className="execution-breadcrumb" aria-label="Fil d’Ariane">
+        <a href="#executions">Exécutions</a><span aria-hidden="true">/</span>
+        <span aria-current="page">{taskNames[row.task] ?? row.task}</span>
+      </nav>
+      <header className="execution-header">
+        <div>
+          <p className="eyebrow">Exécution simulée · {fullDate.format(new Date(row.date))}</p>
+          <h1 id="execution-title" ref={heading} tabIndex={-1}>{taskNames[row.task] ?? row.task}</h1>
+          <p className="run-id">{row.run_id}</p>
+        </div>
+        <Badge row={row} />
+      </header>
+
+      <div className="execution-summary">
+        <section className="bank-card execution-risk" aria-labelledby="risk-title">
+          <div className="bank-card-top"><h2 id="risk-title">Avant · score XGBoost</h2><span className="bank-chip" aria-hidden="true" /></div>
+          <strong className="execution-score">{score.format(row.score)}</strong>
           <div className="risk-meter" style={{ '--threshold': `${threshold * 100}%` } as CSSProperties}>
             <meter min="0" max="1" value={row.score} aria-label="Score de risque" />
           </div>
-          <small>Seuil {score.format(threshold)} · {row.alert ? 'Alerte émise' : 'Aucune alerte'}</small>
-        </div>
-        <div><span className="eyebrow">Après · résultat simulé</span><strong>{row.failed ? 'Tâche en panne' : 'Tâche réussie'}</strong></div>
+          <p>Seuil {score.format(threshold)} · {row.alert ? 'Alerte émise' : 'Aucune alerte'}</p>
+        </section>
+        <section className="panel execution-card execution-outcome" aria-labelledby="outcome-title">
+          <h2 id="outcome-title">Après · résultat simulé</h2>
+          <strong>{row.failed ? 'Tâche en panne' : 'Tâche réussie'}</strong>
+        </section>
       </div>
-      <h3>Facteurs SHAP</h3>
-      {explanation?.length ? (
-        <ol className="factors">{explanation.map(item => {
-          const match = /^(.*) \(([^)]+)\)$/.exec(item)
-          const name = match?.[1] ?? item
-          return <li key={item}><span>{factors[name] ?? name}</span>{match && <code>{match[2]}</code>}</li>
-        })}</ol>
-      ) : <p className="muted-text">Aucune explication enregistrée pour cette exécution.</p>}
-      {row.failed && (
-        <section className="diagnostic" aria-labelledby="diagnostic-title">
-          <h3 id="diagnostic-title">Diagnostic après exécution</h3>
-          {row.diagnostic ? (
-            <>
-              <strong>{row.diagnostic.cause}</strong>
+
+      <div className="execution-analysis">
+        <section className="panel execution-card" aria-labelledby="shap-title">
+          <h2 id="shap-title">Facteurs SHAP</h2>
+          {explanation?.length ? <>
+            <p className="muted-text">Facteurs qui ont augmenté le score de risque.</p>
+            <ol className="factors">{explanation.map(item => {
+              const match = /^(.*) \(([^)]+)\)$/.exec(item)
+              const name = match?.[1] ?? item
+              return <li key={item}><span>{factors[name] ?? name}</span>{match && <code>{match[2]}</code>}</li>
+            })}</ol>
+          </> : <p className="muted-text">Aucune explication enregistrée pour cette exécution.</p>}
+        </section>
+        {row.failed && <div className="execution-actions">
+          <section className="panel execution-card" aria-labelledby="diagnostic-title">
+            <h2 id="diagnostic-title">Diagnostic après exécution</h2>
+            {row.diagnostic ? <>
+              <p><strong>{row.diagnostic.cause}</strong></p>
               <p className="muted-text">{row.diagnostic.evidence}</p>
               <p>{row.diagnostic.check}</p>
-            </>
-          ) : <p className="muted-text">Cause indéterminée</p>}
-        </section>
-      )}
-      {row.diagnostic?.repair && <Repair runId={row.run_id} plan={row.diagnostic.repair}
-        event={repairEvent} onRepair={onRepair} />}
+            </> : <p className="muted-text">Cause indéterminée</p>}
+          </section>
+          <LlmAnalysis runId={row.run_id} />
+          {row.diagnostic?.repair && <Repair runId={row.run_id} plan={row.diagnostic.repair}
+            event={repairEvent} onRepair={onRepair} />}
+        </div>}
       </div>
-    </dialog>
+    </article>
   )
 }
 
@@ -265,14 +311,23 @@ const dashboardPages = {
 } as const
 
 type DashboardRoute = keyof typeof dashboardPages
+const executionRoute = '#executions/'
 
-function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }) {
+function executionId(route: string) {
+  try {
+    return decodeURIComponent(route.slice(executionRoute.length))
+  } catch {
+    return ''
+  }
+}
+
+function Dashboard({ data, view, runId }: { data: DashboardData; view: DashboardRoute; runId?: string }) {
   const [task, setTask] = useState('')
   const [filter, setFilter] = useState('')
   const [day, setDay] = useState('')
   const [sortBy, setSortBy] = useState('date')
   const [page, setPage] = useState(0)
-  const [selected, setSelected] = useState<Prediction | null>(null)
+  const selected = runId === undefined ? undefined : data.predictions.find(row => row.run_id === runId)
   const [repairEvents, setRepairEvents] = useState(data.repair_events ?? {})
   const contextualRows = useMemo(() => data.predictions.filter(row =>
     (!day || row.date === day) && (!filter || outcome(row) === filter),
@@ -290,7 +345,6 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
   const change = (setter: (value: string) => void, value: string) => {
     setter(value)
     setPage(0)
-    setSelected(null)
   }
   const resetFilters = () => {
     setTask('')
@@ -303,7 +357,6 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
     change(setDay, '')
     window.location.hash = '#executions'
   }
-  useEffect(() => setSelected(null), [view])
 
   return <div className="app">
     <aside className="dashboard-sidebar" aria-label="Navigation Prevyn">
@@ -315,6 +368,12 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
       </nav>
     </aside>
     <main>
+      {runId !== undefined ? (
+        selected ? <Detail key={selected.run_id} row={selected} threshold={data.threshold}
+          explanation={data.explanations[selected.run_id]} repairEvent={repairEvents[selected.run_id]}
+          onRepair={event => setRepairEvents(previous => ({ ...previous, [selected.run_id]: event }))} />
+          : <section className="panel execution-card"><h1>Exécution introuvable</h1><p><a href="#executions">Retour aux exécutions</a></p></section>
+      ) : <>
       <header className="intro">
         <div><p className="eyebrow">Supervision de la clôture bancaire</p><h1>{dashboardPages[view]}</h1></div>
         <div className="period"><span className="data-tag">Historique simulé</span><p>{date.format(new Date(data.period.start))} – {date.format(new Date(data.period.end))} {data.period.end.slice(0, 4)}</p></div>
@@ -388,9 +447,9 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
               <div className="table-scroll"><table>
                 <thead><tr><th>Date</th><th>Tâche</th><th>Score de risque</th><th>Résultat de la prédiction</th></tr></thead>
                 <tbody>{visible.slice(page * pageSize, (page + 1) * pageSize).map(row =>
-                  <tr key={row.run_id} data-selected={selected?.run_id === row.run_id}>
+                  <tr key={row.run_id}>
                     <td>{date.format(new Date(row.date))}</td>
-                    <td><button className="row-button" onClick={() => setSelected(row)}>{taskNames[row.task] ?? row.task}</button></td>
+                    <td><a className="row-link" href={executionRoute + encodeURIComponent(row.run_id)}>{taskNames[row.task] ?? row.task}</a></td>
                     <td><span className={`run-score tabular${row.alert ? ' is-alert' : ''}`}>
                       {score.format(row.score)}
                       {row.alert && <span className="run-score-indicator" role="img" title="Seuil d’alerte atteint" aria-label="Seuil d’alerte atteint">•</span>}
@@ -405,17 +464,12 @@ function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }
                 <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Suivant</button>
               </div>
             </section>}
-      {view === '#executions' && selected && (
-        <Detail key={selected.run_id} row={selected} threshold={data.threshold}
-          explanation={data.explanations[selected.run_id]} repairEvent={repairEvents[selected.run_id]}
-          onRepair={event => setRepairEvents(previous => ({ ...previous, [selected.run_id]: event }))}
-          close={() => setSelected(null)} />
-      )}
+      </>}
     </main>
   </div>
 }
 
-function DashboardPage({ view }: { view: DashboardRoute }) {
+function DashboardPage({ view, runId }: { view: DashboardRoute; runId?: string }) {
   const [data, setData] = useState<DashboardData | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -426,7 +480,7 @@ function DashboardPage({ view }: { view: DashboardRoute }) {
   }, [])
   if (error) return <main className="notice"><h1>DataRescue</h1><p role="alert">{error}</p></main>
   if (!data) return <main className="notice"><p role="status">Chargement du tableau de bord…</p></main>
-  return <Dashboard data={data} view={view} />
+  return <Dashboard data={data} view={view} runId={runId} />
 }
 
 function App() {
@@ -442,6 +496,7 @@ function App() {
   useEffect(() => {
     if (route === '#pipeline') document.getElementById('pipeline')?.scrollIntoView()
   }, [route])
+  if (route.startsWith(executionRoute)) return <DashboardPage view="#executions" runId={executionId(route)} />
   return Object.hasOwn(dashboardPages, route) ? <DashboardPage view={route as DashboardRoute} /> : <Landing />
 }
 

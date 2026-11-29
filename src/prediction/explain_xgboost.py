@@ -1,4 +1,4 @@
-"""Explique trois alertes du test avec TreeSHAP, intégré à XGBoost."""
+"""Explique les alertes du test avec TreeSHAP, intégré à XGBoost."""
 
 import argparse
 import csv
@@ -25,19 +25,14 @@ def explain(input_path: Path, model_dir: Path, output: Path) -> list[dict]:
 
     with (model_dir / "test_predictions.csv").open(encoding="utf-8", newline="") as stream:
         alerts = [row for row in csv.DictReader(stream) if row["selected_alert"] == "1"]
+    if not alerts:
+        raise ValueError("Aucune alerte à expliquer dans le test")
     alerts.sort(key=lambda row: (-float(row["failure_score"]), row["run_id"]))
-    detected = next((row for row in alerts if row["failed"] == "1"), None)
-    false_alert = next((row for row in alerts if row["failed"] == "0"), None)
-    if detected is None or false_alert is None or len(alerts) < 3:
-        raise ValueError("Il faut trois alertes, dont une panne détectée et une fausse alerte")
-    third = next(row for row in alerts if row["run_id"] not in
-                 {detected["run_id"], false_alert["run_id"]})
-    selected = [detected, false_alert, third]
 
     history = {row["run_id"]: row for row in load_history(input_path)}
-    rows = [history[row["run_id"]] for row in selected]
+    rows = [history[row["run_id"]] for row in alerts]
     if any(str(row["failed"]) != alert["failed"] or row["date"] != alert["date"]
-           for row, alert in zip(rows, selected)):
+           for row, alert in zip(rows, alerts)):
         raise ValueError("Les résultats du test ne correspondent pas à l'historique")
 
     # Charger uniquement un modèle joblib provenant d'une expérience de confiance.
@@ -50,12 +45,12 @@ def explain(input_path: Path, model_dir: Path, output: Path) -> list[dict]:
     contributions = booster.predict(
         DMatrix(transformed, feature_names=booster.feature_names), pred_contribs=True,
     )
-    scores = [float(row["failure_score"]) for row in selected]
+    scores = [float(row["failure_score"]) for row in alerts]
     if not np.allclose(expit(contributions.sum(axis=1)), scores, rtol=1e-5, atol=1e-7):
         raise ValueError("Les contributions SHAP ne reconstituent pas les scores du test")
 
     explanations = []
-    for alert, values in zip(selected, contributions):
+    for alert, values in zip(alerts, contributions):
         positive = sorted(
             ((name, float(value)) for name, value in zip(names, values[:-1]) if value > 0),
             key=lambda item: -item[1],

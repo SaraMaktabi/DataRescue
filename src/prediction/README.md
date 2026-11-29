@@ -258,8 +258,10 @@ Comparer le rappel, le F1 et les faux positifs avec l'accuracy, qui peut être
 .\.venv\Scripts\python.exe -m src.prediction.explain_xgboost --input data/prediction/mon_test.csv --model-dir data/prediction/xgb_detection --output data/prediction/xgb_detection/shap_alerts.csv
 ```
 
-Le CSV présente la panne détectée et la fausse alerte de score le plus élevé,
-puis l'alerte restante la mieux classée. Il donne jusqu'à trois facteurs qui
+Le CSV présente toutes les alertes du test, par score décroissant.
+Le fichier de sortie doit être nouveau. Pour actualiser un export existant,
+générer un nouveau CSV, puis remplacer `shap_alerts.csv` avec ce fichier.
+Chaque ligne donne jusqu'à trois facteurs qui
 augmentent le score, classés par contribution. Les valeurs SHAP sont exprimées
 en log-odds, sur l'échelle interne de XGBoost. Elles décrivent le calcul du
 modèle. Le seuil et les prédictions de l'expérience restent ceux du rapport.

@@ -19,6 +19,20 @@ simulés de `data/prediction/xgb_detection` et la comparaison de
 `data/prediction/model_comparison`. Les commandes de génération sont dans le
 [guide de prédiction](src/prediction/README.md).
 
+### Analyse LLM des pannes
+
+Démarre Ollama localement et utilise un modèle installé qui prend en charge les
+réponses structurées. Le dashboard utilise `qwen3.5:latest` et
+`http://127.0.0.1:11434` par défaut. Pour changer ces valeurs, définis
+`OLLAMA_MODEL` et `OLLAMA_HOST` dans le terminal avant de lancer FastAPI.
+
+Dans **Exécutions**, ouvre **Nettoyage** du **31 décembre 2025**, puis clique sur
+**Analyser la panne**. Le premier appel peut prendre plus de temps pendant le
+chargement du modèle. Ollama évalue si la mesure simulée étaye le diagnostic
+proposé par la règle. Le dashboard reprend la mesure et la vérification
+de la règle si l’analyse l’étaye. En l’absence d’indice vérifiable, le panneau affiche
+**Cause indéterminée**. La relance simulée se confirme séparément.
+
 ## Setup local (dev)
 ```powershell
 uv venv
