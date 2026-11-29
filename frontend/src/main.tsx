@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import './style.css'
@@ -64,6 +64,8 @@ const factors: Record<string, string> = {
   volume_delta_pct: 'Écart de volume',
   input_rows: 'Nombre de lignes',
   volume_mean_7d: 'Volume moyen sur 7 jours',
+  is_month_end: 'Fin de mois',
+  file_size_mb: 'Taille du fichier (Mo)',
   day_of_week: 'Jour de la semaine',
   task_id_reconcile: 'Identité de la tâche',
 }
@@ -109,51 +111,32 @@ function Activity({ predictions }: { predictions: Prediction[] }) {
         </li>
       })}
     </ul>
+    <div className="activity-dates" aria-hidden="true">{weeks.map(week =>
+      <span key={week.start}>{date.format(new Date(week.start))}</span>
+    )}</div>
   </article>
 }
 
-function ModelCard({ threshold, metrics, predictions }: Pick<DashboardData, 'threshold' | 'metrics' | 'predictions'>) {
-  return <section className="model-overview" aria-label="Modèle actif et résultats">
-    <article className="bank-card" aria-label="Carte du modèle XGBoost">
-      <div className="bank-card-top">
-        <strong>Prevyn</strong>
-        <span className="bank-chip" aria-hidden="true" />
-      </div>
-      <div className="bank-card-model">
-        <span>Modèle actif</span>
-        <h2>XGBoost</h2>
-      </div>
-      <div className="bank-card-bottom">
-        <span>Seuil d’alerte <strong>{score.format(threshold)}</strong></span>
-        <span className="card-signal" aria-hidden="true"><i /><i /><i /></span>
-      </div>
-    </article>
-    <article className="panel model-performance">
-      <div className="recall-dial" style={{ '--recall': `${(metrics.recall ?? 0) * 100}%` } as CSSProperties}>
-        <strong>{metrics.recall === null ? '—' : percent.format(metrics.recall)}</strong>
-      </div>
-      <div>
-        <h2>Rappel des pannes</h2>
-        <p>{metrics.true_positives} pannes détectées sur {metrics.true_positives + metrics.false_negatives}</p>
-        <p className="accuracy">Accuracy globale <strong>{percent.format(metrics.accuracy)}</strong></p>
-      </div>
-    </article>
-    <Activity predictions={predictions} />
-  </section>
-}
-
 type DetailProps = {
-  row: Prediction | null
+  row: Prediction
   threshold: number
   explanation?: string[]
   close: () => void
-  panelRef: Ref<HTMLElement>
 }
 
-function Detail({ row, threshold, explanation, close, panelRef }: DetailProps) {
-  if (!row) return <aside className="panel detail empty-detail">Sélectionne une exécution pour voir son détail.</aside>
+function Detail({ row, threshold, explanation, close }: DetailProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const panel = dialog.current
+    panel?.showModal()
+    return () => panel?.close()
+  }, [])
+
   return (
-    <aside className="panel detail" aria-labelledby="detail-title" ref={panelRef} tabIndex={-1}>
+    <dialog className="panel detail" aria-labelledby="detail-title" ref={dialog}
+      onCancel={event => { event.preventDefault(); close() }}
+      onClick={event => { if (event.target === event.currentTarget) close() }}>
+      <div className="detail-content">
       <div className="section-heading">
         <span className="eyebrow">Détail de l’exécution</span>
         <button className="close" aria-label="Fermer le détail" onClick={close}>×</button>
@@ -190,7 +173,8 @@ function Detail({ row, threshold, explanation, close, panelRef }: DetailProps) {
           ) : <p className="muted-text">Cause indéterminée</p>}
         </section>
       )}
-    </aside>
+      </div>
+    </dialog>
   )
 }
 
@@ -217,24 +201,29 @@ function Comparison({ models }: { models: ModelComparison[] }) {
   </section>
 }
 
-function Dashboard({ data }: { data: DashboardData }) {
-  const [view, setView] = useState('supervision')
+const dashboardPages = {
+  '#supervision': 'Vue d’ensemble',
+  '#executions': 'Exécutions',
+  '#pipeline-cloture': 'Pipeline',
+  '#modeles': 'Modèles',
+} as const
+
+type DashboardRoute = keyof typeof dashboardPages
+
+function Dashboard({ data, view }: { data: DashboardData; view: DashboardRoute }) {
   const [task, setTask] = useState('')
   const [filter, setFilter] = useState('')
   const [day, setDay] = useState('')
   const [sortBy, setSortBy] = useState('date')
   const [page, setPage] = useState(0)
-  const detailRef = useRef<HTMLElement>(null)
-  const [selected, setSelected] = useState(() =>
-    data.predictions.find(row => outcome(row) === 'false' && data.explanations[row.run_id]) ?? null,
-  )
+  const [selected, setSelected] = useState<Prediction | null>(null)
   const contextualRows = useMemo(() => data.predictions.filter(row =>
     (!day || row.date === day) && (!filter || outcome(row) === filter),
   ), [data.predictions, day, filter])
-  const counts = useMemo(() => contextualRows.reduce<Record<string, number>>((acc, row) => {
+  const counts = useMemo(() => data.predictions.reduce<Record<string, number>>((acc, row) => {
     acc[row.task] = (acc[row.task] ?? 0) + 1
     return acc
-  }, {}), [contextualRows])
+  }, {}), [data.predictions])
   const visible = contextualRows.filter(row => !task || row.task === task)
     .sort((a, b) => sortBy === 'score'
       ? b.score - a.score || b.date.localeCompare(a.date)
@@ -251,58 +240,76 @@ function Dashboard({ data }: { data: DashboardData }) {
     setFilter('')
     change(setDay, '')
   }
-  const openDetail = (row: Prediction) => {
-    setSelected(row)
-    requestAnimationFrame(() => {
-      const panel = detailRef.current
-      panel?.focus({ preventScroll: true })
-      if (window.matchMedia('(max-width: 1020px)').matches) panel?.scrollIntoView({ block: 'nearest' })
-    })
+  const investigate = (result: string, taskId = '') => {
+    setTask(taskId)
+    setFilter(result)
+    change(setDay, '')
+    window.location.hash = '#executions'
   }
+  useEffect(() => setSelected(null), [view])
 
   return <div className="app">
     <aside className="dashboard-sidebar" aria-label="Navigation Prevyn">
       <nav aria-label="Tableau de bord">
-        <a href="#accueil"><span aria-hidden="true">⌂</span><span>Accueil</span></a>
-        <button aria-current={view === 'supervision' ? 'page' : undefined} onClick={() => setView('supervision')}><span aria-hidden="true">▥</span><span>Supervision</span></button>
-        <button aria-current={view === 'comparison' ? 'page' : undefined} onClick={() => setView('comparison')}><span aria-hidden="true">◫</span><span>Modèles</span></button>
+        <a href="#accueil">Accueil</a>
+        {Object.entries(dashboardPages).map(([route, label]) =>
+          <a key={route} href={route} aria-current={view === route ? 'page' : undefined}>{label}</a>
+        )}
       </nav>
     </aside>
     <main>
       <header className="intro">
-        <div><p className="eyebrow">Clôture bancaire</p><h1>Supervision des pannes</h1></div>
-        <div className="period"><span className="data-tag">Historique simulé</span><p>{date.format(new Date(data.period.start))} – {date.format(new Date(data.period.end))} {data.period.end.slice(0, 4)}<br /><span>{number.format(data.period.rows)} exécutions · XGBoost</span></p></div>
+        <div><p className="eyebrow">Supervision de la clôture bancaire</p><h1>{dashboardPages[view]}</h1></div>
+        <div className="period"><span className="data-tag">Historique simulé</span><p>{date.format(new Date(data.period.start))} – {date.format(new Date(data.period.end))} {data.period.end.slice(0, 4)}</p></div>
       </header>
-      {view === 'comparison' ? <Comparison models={data.comparison} /> : <>
-        <ModelCard threshold={data.threshold} metrics={data.metrics} predictions={data.predictions} />
+      {view === '#supervision' && <>
+        <section className="bank-card" aria-labelledby="active-model-title">
+          <div className="bank-card-top">
+            <span>Modèle actif</span>
+            <span className="bank-chip" aria-hidden="true" />
+          </div>
+          <h2 id="active-model-title">XGBoost</h2>
+          <div className="bank-card-bottom">
+            <dl>
+              <div><dt>Seuil d’alerte</dt><dd>{score.format(data.threshold)}</dd></div>
+              <div><dt>Exactitude</dt><dd>{percent.format(data.metrics.accuracy)}</dd></div>
+            </dl>
+            <a href="#modeles">Comparer les modèles</a>
+          </div>
+        </section>
         <section className="metrics" aria-label="Résultats du test">
+          <article className="panel metric muted">
+            <span>Rappel des pannes</span>
+            <strong>{data.metrics.recall === null ? '—' : percent.format(data.metrics.recall)}</strong>
+            <span>Sur {number.format(data.metrics.true_positives + data.metrics.false_negatives)} pannes simulées</span>
+          </article>
           {([
             ['Pannes détectées', data.metrics.true_positives, 'mint', 'detected'],
             ['Pannes manquées', data.metrics.false_negatives, 'rose', 'missed'],
             ['Fausses alertes', data.metrics.false_positives, 'amber', 'false'],
           ] as const).map(([label, value, tone, key]) => <button key={key}
-            className={`panel metric ${tone}`} aria-pressed={filter === key}
-            onClick={() => change(setFilter, filter === key ? '' : key)}>
-            <span>{label}</span><strong>{value}</strong><span className="metric-action">{filter === key ? 'Retirer le filtre' : 'Filtrer les exécutions'}</span>
+            className={`panel metric ${tone}`} onClick={() => investigate(key)}>
+            <span>{label}</span><strong>{number.format(value)}</strong><span className="metric-action">Voir les exécutions</span>
           </button>)}
         </section>
-        <div className="workspace">
-          <div className="primary">
+        <Activity predictions={data.predictions} />
+      </>}
+      {view === '#modeles' && <Comparison models={data.comparison} />}
+      {view === '#pipeline-cloture' &&
             <section className="panel pipeline">
               <div className="section-heading"><h2>Pipeline de clôture</h2><span className="muted-text">Exécutions par tâche</span></div>
               <div className="stages">{stages.map(stage => <div className="stage" key={stage.name}>
                 <h3>{stage.name}</h3>
                 <div className="stage-folder">
                   <p>{stage.label}</p>
-                  {stage.tasks.map(id => <button className="task" key={id} aria-pressed={task === id}
-                  onClick={() => change(setTask, task === id ? '' : id)}>
+                  {stage.tasks.map(id => <button className="task" key={id} onClick={() => investigate('', id)}>
                     <span>{taskNames[id]}</span><strong>{counts[id] ?? 0}</strong>
                   </button>)}
                 </div>
               </div>)}</div>
-            </section>
-            <section className="panel runs">
-              <div className="section-heading"><h2>Exécutions</h2><span className="muted-text" aria-live="polite">{number.format(visible.length)} résultats</span></div>
+            </section>}
+      {view === '#executions' && <section className="panel runs">
+              <div className="section-heading"><h2>Historique des tâches</h2><span className="muted-text" aria-live="polite">{number.format(visible.length)} résultats</span></div>
               <div className="filters">
                 <label>Résultat<select value={filter} onChange={event => change(setFilter, event.target.value)}>
                   <option value="">Tous les résultats</option>
@@ -321,17 +328,12 @@ function Dashboard({ data }: { data: DashboardData }) {
                 </select></label>
               </div>
               {(filter || task || day) && <button className="reset-filters" onClick={resetFilters}>Effacer les filtres</button>}
-              {Object.keys(data.explanations).length > 0 && <div className="examples">
-                <span>Alertes expliquées</span>
-                {data.predictions.filter(row => data.explanations[row.run_id]).map(row =>
-                  <button key={row.run_id} onClick={() => openDetail(row)}>{taskNames[row.task] ?? row.task}</button>)}
-              </div>}
               <div className="table-scroll"><table>
                 <thead><tr><th>Date</th><th>Tâche</th><th>Score de risque</th><th>Résultat de la prédiction</th></tr></thead>
                 <tbody>{visible.slice(page * pageSize, (page + 1) * pageSize).map(row =>
                   <tr key={row.run_id} data-selected={selected?.run_id === row.run_id}>
                     <td>{date.format(new Date(row.date))}</td>
-                    <td><button className="row-button" onClick={() => openDetail(row)}>{taskNames[row.task] ?? row.task}</button></td>
+                    <td><button className="row-button" onClick={() => setSelected(row)}>{taskNames[row.task] ?? row.task}</button></td>
                     <td><span className={`run-score tabular${row.alert ? ' is-alert' : ''}`}>
                       {score.format(row.score)}
                       {row.alert && <span className="run-score-indicator" role="img" title="Seuil d’alerte atteint" aria-label="Seuil d’alerte atteint">•</span>}
@@ -345,16 +347,16 @@ function Dashboard({ data }: { data: DashboardData }) {
                 <span>{visible.length ? `${number.format(page * pageSize + 1)}–${number.format(Math.min((page + 1) * pageSize, visible.length))} sur ${number.format(visible.length)}` : '0 résultat'}</span>
                 <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Suivant</button>
               </div>
-            </section>
-          </div>
-          <Detail row={selected} threshold={data.threshold} explanation={selected ? data.explanations[selected.run_id] : undefined} close={() => setSelected(null)} panelRef={detailRef} />
-        </div>
-      </>}
+            </section>}
+      {view === '#executions' && selected && (
+        <Detail row={selected} threshold={data.threshold} explanation={data.explanations[selected.run_id]}
+          close={() => setSelected(null)} />
+      )}
     </main>
   </div>
 }
 
-function DashboardPage() {
+function DashboardPage({ view }: { view: DashboardRoute }) {
   const [data, setData] = useState<DashboardData | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -365,7 +367,7 @@ function DashboardPage() {
   }, [])
   if (error) return <main className="notice"><h1>DataRescue</h1><p role="alert">{error}</p></main>
   if (!data) return <main className="notice"><p role="status">Chargement du tableau de bord…</p></main>
-  return <Dashboard data={data} />
+  return <Dashboard data={data} view={view} />
 }
 
 function App() {
@@ -381,7 +383,7 @@ function App() {
   useEffect(() => {
     if (route === '#pipeline') document.getElementById('pipeline')?.scrollIntoView()
   }, [route])
-  return route === '#supervision' ? <DashboardPage /> : <Landing />
+  return Object.hasOwn(dashboardPages, route) ? <DashboardPage view={route as DashboardRoute} /> : <Landing />
 }
 
 const root = document.getElementById('root')
