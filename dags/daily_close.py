@@ -1,9 +1,10 @@
 """
 DAG de clôture journalière DataRescue.
 
-10 tâches :
+10 tâches métier et une tâche de prédiction :
   1. extract_transactions          (capteur source)
   2. bronze_ingest                 (ingestion brute)
+     predict_silver_failure       (score en mode observation)
   3. silver_clean                  (nettoyage)
   4. quality_check_transactions    (contrôles qualité)
   5. gold_daily_account_summary    (agrégats comptes)
@@ -18,21 +19,20 @@ Exécution manuelle uniquement (schedule=None) pour le PFA.
 from __future__ import annotations
 
 import datetime as dt
+import sys
+from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
-from airflow.operators.empty import EmptyOperator
-
-from src.utils.logging import get_logger
-
-import sys
-from pathlib import Path
 
 # Ajoute /opt/airflow au chemin pour que Python trouve le package 'src'
 project_root = Path(__file__).parent.parent  # remonte de dags/ vers /opt/airflow
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
+from src.collector.airflow_events import collect_failure, collect_success
+from src.pipeline.silver.schema import SILVER_COLUMNS, validate_silver_schema
+from src.prediction.airflow_score import predict_silver
 from src.utils.logging import get_logger
 
 log = get_logger("dag_daily_close")
@@ -58,17 +58,27 @@ def extract_transactions(**context) -> dict:
 
 def bronze_ingest(**context) -> dict:
     """Ingestion brute CSV -> Delta bronze."""
+    from pyspark.sql import functions as F
     from src.pipeline.spark_session import get_spark
     from src.pipeline.paths import data_raw, data_delta
 
+    source = data_raw("transactions.csv")
+    file_size_mb = source.stat().st_size / 1_000_000
     spark = get_spark("DAG-Bronze")
     df = (
         spark.read
         .option("header", "true")
         .option("inferSchema", "true")
-        .csv(str(data_raw("transactions.csv")))
+        .csv(str(source))
     )
-    count = df.count()
+    stats = df.agg(
+        F.count("*").alias("rows"),
+        *(F.count(F.col("`" + column.replace("`", "``") + "`")).alias(f"nonnull_{i}")
+          for i, column in enumerate(df.columns)),
+    ).first()
+    count = stats[0]
+    total_cells = count * len(df.columns)
+    null_rate = 100 * (total_cells - sum(stats[1:])) / total_cells if total_cells else None
     (
         df.write
         .format("delta")
@@ -77,7 +87,7 @@ def bronze_ingest(**context) -> dict:
     )
     log.info("Bronze : %d lignes", count)
     spark.stop()
-    return {"bronze_count": count}
+    return {"bronze_count": count, "file_size_mb": file_size_mb, "input_null_rate_pct": null_rate}
 
 
 def silver_clean(**context) -> dict:
@@ -87,38 +97,39 @@ def silver_clean(**context) -> dict:
     from src.pipeline.paths import data_delta
 
     spark = get_spark("DAG-Silver")
-    df = spark.read.format("delta").load(str(data_delta("bronze", "transactions")))
-
-    df = (
-        df
-        .withColumn("transaction_id", F.col("transaction_id").cast("long"))
-        .withColumn("account_id", F.col("account_id").cast("long"))
-        .withColumn("card_id", F.col("card_id").cast("long"))
-        .withColumn("amount", F.col("amount").cast("double"))
-        .withColumn("timestamp", F.col("timestamp").cast("timestamp"))
-        .withColumn("merchant_id", F.col("merchant_id").cast("long"))
-        .withColumn("mcc", F.col("mcc").cast("int"))
-    )
-    df = df.filter(
-        F.col("transaction_id").isNotNull()
-        & F.col("amount").isNotNull()
-        & F.col("timestamp").isNotNull()
-    )
-    df = df.filter(F.abs(F.col("amount")) <= 10_000)
-    df = (
-        df
-        .withColumn("_ingested_at", F.current_timestamp())
-        .withColumn("_source", F.lit("transactions.csv"))
-    )
-    count = df.count()
-    (
-        df.write
-        .format("delta")
-        .mode("overwrite")
-        .save(str(data_delta("silver", "transactions")))
-    )
+    try:
+        df = spark.read.format("delta").load(str(data_delta("bronze", "transactions")))
+        case_sensitive = spark.conf.get("spark.sql.caseSensitive") == "true"
+        validate_silver_schema(df.columns, case_sensitive=case_sensitive)
+        for column, spark_type in SILVER_COLUMNS.items():
+            df = df.withColumn(column, F.col(column).cast(spark_type))
+        df = df.filter(
+            F.col("transaction_id").isNotNull()
+            & F.col("amount").isNotNull()
+            & F.col("timestamp").isNotNull()
+            & (F.abs(F.col("amount")) <= 10_000)
+        )
+        df = (
+            df
+            .withColumn("_ingested_at", F.current_timestamp())
+            .withColumn("_source", F.lit("transactions.csv"))
+        )
+        count = df.count()
+        (
+            df.write
+            .format("delta")
+            .mode("overwrite")
+            .save(str(data_delta("silver", "transactions")))
+        )
+    finally:
+        failure_in_progress = sys.exc_info()[0] is not None
+        try:
+            spark.stop()
+        except Exception:
+            if not failure_in_progress:
+                raise
+            log.warning("Impossible d'arrêter Spark après l'échec Silver", exc_info=True)
     log.info("Silver : %d lignes", count)
-    spark.stop()
     return {"silver_count": count}
 
 
@@ -209,7 +220,17 @@ with DAG(
 
     t1_extract = PythonOperator(task_id="extract_transactions", python_callable=extract_transactions)
     t2_bronze = PythonOperator(task_id="bronze_ingest", python_callable=bronze_ingest)
-    t3_silver = PythonOperator(task_id="silver_clean", python_callable=silver_clean)
+    silver_score = PythonOperator(
+        task_id="predict_silver_failure",
+        python_callable=predict_silver,
+        do_xcom_push=False,
+    )
+    t3_silver = PythonOperator(
+        task_id="silver_clean",
+        python_callable=silver_clean,
+        on_success_callback=collect_success,
+        on_failure_callback=collect_failure,
+    )
     t4_quality = PythonOperator(task_id="quality_check_transactions", python_callable=quality_check_transactions)
 
     t5_gold_accounts = PythonOperator(task_id="gold_daily_account_summary", python_callable=gold_daily_account_summary)
@@ -222,7 +243,7 @@ with DAG(
     t10_notify = PythonOperator(task_id="notify_completion", python_callable=notify_completion)
 
     # Dépendances
-    t1_extract >> t2_bronze >> t3_silver >> t4_quality
+    t1_extract >> t2_bronze >> silver_score >> t3_silver >> t4_quality
     t4_quality >> [t5_gold_accounts, t6_gold_merchants]
     [t5_gold_accounts, t6_gold_merchants] >> t7_reconciliation
     t7_reconciliation >> [t8_lineage, t9_report]

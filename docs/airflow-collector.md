@@ -1,0 +1,107 @@
+# Collecteur Airflow de Silver
+
+Les callbacks de `silver_clean` enregistrent dans `data/incidents/` le
+résultat final `success` ou `failed` après exécution par Airflow. La clé de
+rapprochement est le triplet `dag_id`, `run_id`, `task_id`. Le dossier JSON
+contient les dates, la durée, le lien vers les logs de la tâche et, en cas
+d’échec, l’erreur et un extrait de sa trace. Pour une colonne manquante, il
+contient aussi les colonnes attendues, observées et manquantes.
+
+Il y a un fichier par triplet. Une nouvelle exécution de la tâche pour un
+même run remplace le dossier précédent. Une tâche bloquée par une dépendance,
+ou un statut forcé manuellement dans l’interface, ne produit pas de dossier.
+Les dossiers restent locaux et sont ignorés par Git.
+
+## Tester avec Airflow
+
+Depuis la racine du dépôt, avec Docker Desktop démarré et la base Airflow
+initialisée :
+
+```powershell
+docker compose up -d airflow-scheduler airflow-webserver
+```
+
+Dans [Airflow](http://localhost:8080), active le DAG
+`datarescue_collector_demo`, puis déclenche deux exécutions depuis **Trigger DAG**.
+
+1. Laisse **Simuler le renommage de amount** désactivé. La tâche doit réussir.
+2. Active **Simuler le renommage de amount**. La tâche doit échouer avec
+   `Colonnes Silver introuvables : amount`.
+
+La démo lit une copie en mémoire de l’en-tête original de `transactions.csv`
+et utilise le même validateur de schéma et les mêmes callbacks que Silver.
+La deuxième exécution renomme `amount` en `amount_renamed` dans cette copie.
+Le CSV source et les tables Delta ne sont pas modifiés.
+
+## Activer le score XGBoost avant Silver
+
+Depuis l’environnement Python du projet qui a entraîné le modèle, exporte
+l’expérience XGBoost standard et son seuil pour le conteneur Airflow.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.prediction.portable_xgboost
+```
+
+La commande lit `data/prediction/xgb_detection/model.joblib` et `report.json`
+et crée `airflow_xgb.json` dans le même dossier. Pour remplacer un export après
+réentraînement, conserve l’ancien fichier sous un autre nom avant de relancer.
+
+Dans le DAG de clôture, `predict_silver_failure` se lance entre `bronze_ingest`
+et `silver_clean`. Il utilise le nombre de lignes, la taille du CSV et le taux
+de cellules nulles calculés en Bronze, le calendrier et les résultats Silver
+antérieurs disponibles. Les autres variables restent `null` et le modèle
+applique son imputation d’entraînement. Le seuil est celui de l’expérience
+simulée, donc le score sert à l’observation sur les exécutions Airflow.
+
+Le score et la décision sont écrits dans `data/airflow_predictions/`. Le
+fichier a le même nom et les mêmes identifiants que son résultat dans
+`data/incidents/`. Si l’artefact ou les mesures manquent, le statut du score
+est `unavailable` et la décision d’alerte est nulle.
+
+```powershell
+Get-ChildItem data/airflow_predictions -Filter '*.json' | ForEach-Object {
+  $score = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
+  $resultPath = Join-Path 'data/incidents' $_.Name
+  if (Test-Path -LiteralPath $resultPath) {
+    $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
+    [pscustomobject]@{ Run = $score.run_id; Score = $score.failure_score; Alerte = $score.alert; Statut = $result.status }
+  }
+}
+```
+
+Le DAG de démo utilise le même opérateur de prédiction avec des mesures calculées
+directement sur le CSV, puis exécute le contrôle de schéma. La règle de renommage
+est injectée après le calcul du score. Le prédicteur peut donc produire le même
+score pour les deux cas. Le collecteur consigne ensuite le résultat réel de la démo.
+
+## Déclencher les scénarios depuis PowerShell
+
+Les mêmes scénarios peuvent être déclenchés depuis PowerShell, une fois le
+DAG détecté par le planificateur :
+
+```powershell
+docker compose exec -T airflow-scheduler airflow dags unpause datarescue_collector_demo
+docker compose exec -T airflow-scheduler airflow dags trigger datarescue_collector_demo
+docker compose exec -T airflow-scheduler python -c "from airflow.api.common.trigger_dag import trigger_dag; trigger_dag('datarescue_collector_demo', conf={'rename_amount': True}, replace_microseconds=False)"
+```
+
+Attends que les deux tâches soient terminées, puis lis les dossiers :
+
+```powershell
+Get-ChildItem data/incidents -Filter '*.json' |
+  ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json } |
+  Where-Object dag_id -eq 'datarescue_collector_demo' |
+  Sort-Object collected_at -Descending |
+  Select-Object -First 2 |
+  ConvertTo-Json -Depth 8
+```
+
+Les deux dossiers attendus contiennent respectivement `status: success`
+avec `error: null` et `status: failed` avec
+`error.evidence.missing_columns: ["amount"]`.
+
+Pour essayer le collecteur sur le pipeline complet, déclencher
+`datarescue_daily_close` depuis [Airflow](http://localhost:8080) dans son
+environnement de développement. Une fois `silver_clean` terminée, chercher
+le `run_id` dans les fichiers dont `dag_id` vaut
+`datarescue_daily_close`. Les prérequis Spark et Delta du pipeline s’appliquent.

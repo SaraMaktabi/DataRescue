@@ -21,6 +21,8 @@ data/delta/*
 
 # Scénarios de panne (régénérables)
 data/scenarios/*
+data/incidents/
+data/airflow_predictions/
 
 # Historiques ML synthétiques (régénérables)
 data/prediction/
