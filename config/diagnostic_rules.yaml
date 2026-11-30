@@ -1,0 +1,7 @@
+r1:
+  id: R1
+  label: Schéma
+  error_code: missing_columns
+  probable_cause: "Le schéma reçu ne contient pas une ou plusieurs colonnes attendues. La source a pu les renommer ou les omettre."
+  proposed_action: "Vérifier le contrat de la source et faire confirmer la correspondance avant de corriger le nom de colonne."
+  validation: "Sur une copie des données, vérifier que toutes les colonnes attendues sont présentes et que leur type est compatible avec Silver."

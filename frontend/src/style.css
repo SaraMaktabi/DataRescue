@@ -118,6 +118,11 @@ button.metric:hover { border-color: var(--tone); }
 .airflow-runs td { vertical-align: top; }
 .airflow-runs :is(small, code) { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--dim); font-size: .875rem; }
 .airflow-runs a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
+.airflow-diagnosis { margin-top: 6px; }
+.airflow-diagnosis summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+.airflow-diagnosis p, .airflow-diagnosis dl { margin: 8px 0 0; }
+.airflow-diagnosis dt { margin-top: 6px; font-weight: 700; }
+.airflow-diagnosis dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; }
 th, td { padding: 8px 6px; border-bottom: 1px solid #eee5e5; }
 th { color: var(--dim); font-weight: 600; }

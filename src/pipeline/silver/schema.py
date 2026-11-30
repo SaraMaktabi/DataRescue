@@ -12,13 +12,15 @@ SILVER_COLUMNS = {
 
 
 class SilverSchemaError(ValueError):
-    def __init__(self, observed_columns: list[str], missing_columns: list[str]):
+    def __init__(self, observed_columns: list[str], missing_columns: list[str], *,
+                 case_sensitive: bool = True):
         super().__init__(f"Colonnes Silver introuvables : {', '.join(missing_columns)}")
         self.diagnostic_evidence = {
             "error_code": "missing_columns",
             "expected_columns": list(SILVER_COLUMNS),
             "observed_columns": observed_columns,
             "missing_columns": missing_columns,
+            "case_sensitive": case_sensitive,
         }
 
 
@@ -26,4 +28,4 @@ def validate_silver_schema(columns: list[str], *, case_sensitive: bool = True) -
     observed = set(columns if case_sensitive else (column.lower() for column in columns))
     missing = [column for column in SILVER_COLUMNS if column not in observed]
     if missing:
-        raise SilverSchemaError(columns, missing)
+        raise SilverSchemaError(columns, missing, case_sensitive=case_sensitive)

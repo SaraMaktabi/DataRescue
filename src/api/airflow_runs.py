@@ -7,6 +7,8 @@ from typing import Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, HttpUrl, ValidationError
 
+from src.rules.schema_diagnosis import diagnose_schema
+
 log = logging.getLogger(__name__)
 SOURCES = {"datarescue_collector_demo": "demo", "datarescue_daily_close": "pipeline"}
 
@@ -30,6 +32,7 @@ class Prediction(RunKey):
 
 class ExecutionError(BaseModel):
     message: str
+    evidence: object = None
 
 
 class Result(RunKey):
@@ -72,13 +75,17 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
             result = None
         timestamps = [value for value in (prediction.scored_at if prediction else None,
                                           result.collected_at if result else None) if value is not None]
+        diagnosis = diagnose_schema(result.error.evidence) if result and result.status == "failed" and result.error else None
         runs.append((max(timestamps), {
             "dag_id": dag_id, "run_id": run_id, "task_id": task_id,
             "source": SOURCES[dag_id],
             "prediction": prediction.model_dump(mode="json", exclude={"dag_id", "run_id", "task_id"})
             if prediction else None,
-            "result": result.model_dump(mode="json", exclude={"dag_id", "run_id", "task_id"})
-            if result else None,
+            "result": result.model_dump(
+                mode="json", exclude={"dag_id": True, "run_id": True, "task_id": True,
+                                      "error": {"evidence"}},
+            ) if result else None,
+            "diagnosis": diagnosis,
         }))
     runs.sort(key=lambda pair: (pair[0], pair[1]["run_id"], pair[1]["dag_id"], pair[1]["task_id"]),
               reverse=True)

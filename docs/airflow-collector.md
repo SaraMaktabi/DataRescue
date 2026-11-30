@@ -64,6 +64,12 @@ pour retrouver les scénarios de test, ou **Clôture bancaire** pour les
 exécutions du DAG principal. Clique sur **Actualiser** après un nouveau
 lancement.
 
+Dans une ligne en échec avec une colonne manquante, ouvre **R1 · Schéma**.
+Le diagnostic vérifie que l’écart entre les colonnes attendues et observées
+correspond aux colonnes manquantes relevées par Airflow. Prevyn affiche les
+indices, la correction à faire confirmer et le contrôle à effectuer sur une
+copie des données. Cette étape propose une correction et ne l’exécute pas.
+
 ```powershell
 Get-ChildItem data/airflow_predictions -Filter '*.json' | ForEach-Object {
   $score = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json

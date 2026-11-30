@@ -20,6 +20,16 @@ type Execution = {
     log_url: string | null
     error: { message: string } | null
   }
+  diagnosis: null | {
+    id: string
+    label: string
+    probable_cause: string
+    proposed_action: string
+    validation: string
+    missing_columns: string[]
+    expected_columns: string[]
+    observed_columns: string[]
+  }
 }
 
 const sourceNames = { demo: 'Démonstration', pipeline: 'Clôture bancaire' }
@@ -28,6 +38,20 @@ const date = new Intl.DateTimeFormat('fr-FR', {
 })
 const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
 const pageSize = 12
+
+function SchemaDiagnosis({ diagnosis }: { diagnosis: NonNullable<Execution['diagnosis']> }) {
+  return <details className="airflow-diagnosis">
+    <summary>{diagnosis.id} · {diagnosis.label}</summary>
+    <p>{diagnosis.probable_cause}</p>
+    <dl>
+      <dt>Colonnes manquantes</dt><dd>{diagnosis.missing_columns.join(', ')}</dd>
+      <dt>Colonnes attendues</dt><dd>{diagnosis.expected_columns.join(', ')}</dd>
+      <dt>Colonnes observées</dt><dd>{diagnosis.observed_columns.join(', ') || 'Aucune'}</dd>
+      <dt>Correction proposée</dt><dd>{diagnosis.proposed_action}</dd>
+      <dt>Validation</dt><dd>{diagnosis.validation}</dd>
+    </dl>
+  </details>
+}
 
 export default function AirflowExecutions() {
   const [executions, setExecutions] = useState<Execution[]>([])
@@ -110,6 +134,7 @@ export default function AirflowExecutions() {
                   {result.status === 'success' && prediction?.alert === true && <small>Fausse alerte</small>}
                   {result.status === 'failed' && prediction?.alert === false && <small>Panne manquée</small>}
                   {result.error && <small>{result.error.message}</small>}
+                  {row.diagnosis && <SchemaDiagnosis diagnosis={row.diagnosis} />}
                 </> : 'Résultat en attente'}</td>
                 <td>{result?.log_url ? <a href={result.log_url} target="_blank" rel="noreferrer" aria-label={`Voir les logs Airflow de ${row.run_id} dans un nouvel onglet`}>Voir les logs</a> : '—'}</td>
               </tr>
