@@ -166,33 +166,102 @@ def continue_to_gold(**context) -> bool:
 
 
 def gold_daily_account_summary(**context) -> dict:
-    """STUB — à implémenter : agrégats par compte et par jour."""
-    log.info("TODO: gold_daily_account_summary (stub)")
-    return {"status": "stub"}
+    """Agrégats par compte et par jour."""
+    from src.pipeline.gold.aggregate import build_daily_account_summary
+    from src.pipeline.paths import data_delta
+    from src.pipeline.spark_session import get_spark
+    from src.utils.logging import get_logger
+
+    log = get_logger("dag_gold_accounts")
+    spark = get_spark("DAG-Gold-Accounts")
+
+    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    summary = build_daily_account_summary(silver)
+    count = summary.count()
+
+    (
+        summary.write
+        .format("delta")
+        .mode("overwrite")
+        .save(str(data_delta("gold", "daily_account_summary")))
+    )
+
+    log.info("Gold daily_account_summary : %d lignes", count)
+    spark.stop()
+    return {"gold_account_summary_count": count}
 
 
 def gold_daily_merchant_summary(**context) -> dict:
-    """STUB — à implémenter : agrégats par marchand et par jour."""
-    log.info("TODO: gold_daily_merchant_summary (stub)")
-    return {"status": "stub"}
+    """Agrégats par marchand et par jour."""
+    from src.pipeline.gold.aggregate import build_daily_merchant_summary
+    from src.pipeline.paths import data_delta
+    from src.pipeline.spark_session import get_spark
+    from src.utils.logging import get_logger
+
+    log = get_logger("dag_gold_merchants")
+    spark = get_spark("DAG-Gold-Merchants")
+
+    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    merchant = build_daily_merchant_summary(silver)
+    count = merchant.count()
+
+    (
+        merchant.write
+        .format("delta")
+        .mode("overwrite")
+        .save(str(data_delta("gold", "daily_merchant_summary")))
+    )
+
+    log.info("Gold daily_merchant_summary : %d lignes", count)
+    spark.stop()
+    return {"gold_merchant_summary_count": count}
 
 
 def gold_reconciliation_check(**context) -> dict:
-    """STUB — à implémenter : contrôle débits = crédits (règle R7)."""
-    log.info("TODO: gold_reconciliation_check (stub)")
-    return {"status": "stub"}
+    """Contrôle débits = crédits par jour (règle R7)."""
+    from src.pipeline.gold.aggregate import build_reconciliation_check
+    from src.pipeline.paths import data_delta
+    from src.pipeline.spark_session import get_spark
+    from src.utils.logging import get_logger
+    from pyspark.sql import functions as F
+
+    log = get_logger("dag_gold_recon")
+    spark = get_spark("DAG-Gold-Recon")
+
+    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    recon = build_reconciliation_check(silver)
+    count = recon.count()
+    non_reconciled = recon.filter(~F.col("is_reconciled")).count()
+
+    (
+        recon.write
+        .format("delta")
+        .mode("overwrite")
+        .save(str(data_delta("gold", "reconciliation_check")))
+    )
+
+    log.info("Gold reconciliation_check : %d jours, %d non réconciliés", count, non_reconciled)
+    spark.stop()
+    return {"days": count, "non_reconciled": non_reconciled}
 
 
 def lineage_update(**context) -> dict:
-    """STUB — à implémenter : mise à jour du graphe NetworkX."""
-    log.info("TODO: lineage_update (stub)")
-    return {"status": "stub"}
+    """Met à jour le graphe de lignage NetworkX."""
+    from src.lineage.graph import build_lineage_graph, save_graph
+    from src.utils.logging import get_logger
+
+    log = get_logger("dag_lineage")
+    g = build_lineage_graph()
+    save_graph(g)
+    log.info("Lignage mis à jour : %d nœuds, %d arêtes", g.number_of_nodes(), g.number_of_edges())
+    return {"nodes": g.number_of_nodes(), "edges": g.number_of_edges()}
 
 
 def report_export(**context) -> dict:
-    """STUB — à implémenter : export des tables Gold en CSV/Parquet."""
-    log.info("TODO: report_export (stub)")
-    return {"status": "stub"}
+    """Export des tables Gold en CSV pour le reporting."""
+    from src.pipeline.gold.export import main as export_main
+    export_main()
+    return {"status": "exported"}
 
 
 def notify_completion(**context) -> dict:

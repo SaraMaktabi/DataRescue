@@ -45,8 +45,25 @@ cd DataRescue
 uv sync                    # recrée le venv exact depuis uv.lock
 Copy-Item .env.example .env
 docker compose up -d --build
+```
 
 
 ## Données Delta
 Les tables `data/delta/` ne sont **pas versionnées** dans Git.
 Après un `git clone`, régénérez-les avec les scripts Bronze/Silver.
+
+## Gold et lignage
+
+- `daily_account_summary` agrège par compte et par jour les débits, les
+  crédits, le flux net et le nombre de transactions.
+- `daily_merchant_summary` agrège par marchand et par jour le volume et les
+  montants des transactions.
+- `reconciliation_check` compare les débits et les crédits par jour et
+  renseigne `difference` et `is_reconciled`. La tâche Gold enregistre les
+  écarts. Leur utilisation pour l'escalade et le blocage d'une reprise relève
+  de la règle R7 du cahier des charges.
+
+Le DAG exporte les tables Gold dans `data/reports/` et sauvegarde le graphe
+de lignage NetworkX dans `data/delta/lineage/graph.json`. Pour la validation
+isolée Bronze → Silver et la consultation dans Prevyn, consulte le
+[guide du collecteur Airflow](docs/airflow-collector.md).
