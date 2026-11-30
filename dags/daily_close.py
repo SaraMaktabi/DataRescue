@@ -245,6 +245,7 @@ def lineage_update(**context) -> dict:
 
 
 def report_export(**context) -> dict:
+    # check again 
     """Export des tables Gold en CSV pour le reporting."""
     from src.pipeline.gold.export import main as export_main
     export_main()
