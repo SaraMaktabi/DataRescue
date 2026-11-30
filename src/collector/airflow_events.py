@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from traceback import TracebackException
 
+from src.pipeline.validation import validation_case
+
 INCIDENTS_DIR = Path(__file__).resolve().parents[2] / "data" / "incidents"
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,8 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
         "error": details,
         "collected_at": datetime.now(timezone.utc).isoformat(),
     }
+    if scenario := validation_case(context):
+        event["validation_scenario"] = scenario
     directory = INCIDENTS_DIR if output_dir is None else output_dir
     destination = write_run_record(event, directory)
     log.info("Résultat Airflow %s/%s/%s (%s) enregistré dans %s",

@@ -1,7 +1,7 @@
 """
 DAG de clôture journalière DataRescue.
 
-10 tâches métier et une tâche de prédiction :
+10 tâches métier, une tâche de prédiction et une condition de validation :
   1. extract_transactions          (capteur source)
   2. bronze_ingest                 (ingestion brute)
      predict_silver_failure       (score en mode observation)
@@ -23,7 +23,8 @@ import sys
 from pathlib import Path
 
 from airflow import DAG
-from airflow.operators.python import PythonOperator
+from airflow.models.param import Param
+from airflow.operators.python import PythonOperator, ShortCircuitOperator
 
 # Ajoute /opt/airflow au chemin pour que Python trouve le package 'src'
 project_root = Path(__file__).parent.parent  # remonte de dags/ vers /opt/airflow
@@ -32,6 +33,7 @@ if str(project_root) not in sys.path:
 
 from src.collector.airflow_events import collect_failure, collect_success
 from src.pipeline.silver.schema import SILVER_COLUMNS, validate_silver_schema
+from src.pipeline.validation import VALIDATION_CASES, prepare_source, transaction_source, transaction_table, validation_case
 from src.prediction.airflow_score import predict_silver
 from src.utils.logging import get_logger
 
@@ -44,10 +46,9 @@ log = get_logger("dag_daily_close")
 
 def extract_transactions(**context) -> dict:
     """Vérifie que le fichier source est présent et lisible."""
-    from src.pipeline.paths import data_raw
     import pandas as pd
 
-    path = data_raw("transactions.csv")
+    path = prepare_source(context)
     if not path.exists():
         raise FileNotFoundError(f"Fichier source introuvable : {path}")
 
@@ -60,9 +61,8 @@ def bronze_ingest(**context) -> dict:
     """Ingestion brute CSV -> Delta bronze."""
     from pyspark.sql import functions as F
     from src.pipeline.spark_session import get_spark
-    from src.pipeline.paths import data_raw, data_delta
 
-    source = data_raw("transactions.csv")
+    source = transaction_source(context)
     file_size_mb = source.stat().st_size / 1_000_000
     spark = get_spark("DAG-Bronze")
     df = (
@@ -83,7 +83,7 @@ def bronze_ingest(**context) -> dict:
         df.write
         .format("delta")
         .mode("overwrite")
-        .save(str(data_delta("bronze", "transactions")))
+        .save(str(transaction_table(context, "bronze")))
     )
     log.info("Bronze : %d lignes", count)
     spark.stop()
@@ -94,11 +94,10 @@ def silver_clean(**context) -> dict:
     """Nettoyage Bronze -> Silver."""
     from pyspark.sql import functions as F
     from src.pipeline.spark_session import get_spark
-    from src.pipeline.paths import data_delta
 
     spark = get_spark("DAG-Silver")
     try:
-        df = spark.read.format("delta").load(str(data_delta("bronze", "transactions")))
+        df = spark.read.format("delta").load(str(transaction_table(context, "bronze")))
         case_sensitive = spark.conf.get("spark.sql.caseSensitive") == "true"
         validate_silver_schema(df.columns, case_sensitive=case_sensitive)
         for column, spark_type in SILVER_COLUMNS.items():
@@ -119,7 +118,7 @@ def silver_clean(**context) -> dict:
             df.write
             .format("delta")
             .mode("overwrite")
-            .save(str(data_delta("silver", "transactions")))
+            .save(str(transaction_table(context, "silver")))
         )
     finally:
         failure_in_progress = sys.exc_info()[0] is not None
@@ -137,10 +136,9 @@ def quality_check_transactions(**context) -> dict:
     """Contrôles qualité : unicité, nulls, montants."""
     from pyspark.sql import functions as F
     from src.pipeline.spark_session import get_spark
-    from src.pipeline.paths import data_delta
 
     spark = get_spark("DAG-Quality")
-    df = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    df = spark.read.format("delta").load(str(transaction_table(context, "silver")))
 
     total = df.count()
 
@@ -161,6 +159,10 @@ def quality_check_transactions(**context) -> dict:
     log.info("Qualité OK : %d lignes, 0 doublon, 0 null", total)
     spark.stop()
     return {"total": total, "duplicates": duplicates, "nulls": nulls}
+
+
+def continue_to_gold(**context) -> bool:
+    return validation_case(context) is None
 
 
 def gold_daily_account_summary(**context) -> dict:
@@ -211,6 +213,13 @@ with DAG(
     schedule=None,  # exécution manuelle uniquement (PFA)
     catchup=False,
     tags=["datarescue", "banking", "medallion"],
+    params={
+        "validation_scenario": Param(
+            "off", type="string", enum=["off", *VALIDATION_CASES],
+            title="Validation isolée du parcours Bronze → Silver",
+            description="off pour la clôture habituelle, nominal pour une copie du CSV et missing_amount pour une copie avec amount renommée.",
+        ),
+    },
     default_args={
         "owner": "datarescue",
         "retries": 1,
@@ -232,6 +241,9 @@ with DAG(
         on_failure_callback=collect_failure,
     )
     t4_quality = PythonOperator(task_id="quality_check_transactions", python_callable=quality_check_transactions)
+    validation_gate = ShortCircuitOperator(
+        task_id="continue_to_gold", python_callable=continue_to_gold, do_xcom_push=False,
+    )
 
     t5_gold_accounts = PythonOperator(task_id="gold_daily_account_summary", python_callable=gold_daily_account_summary)
     t6_gold_merchants = PythonOperator(task_id="gold_daily_merchant_summary", python_callable=gold_daily_merchant_summary)
@@ -244,7 +256,7 @@ with DAG(
 
     # Dépendances
     t1_extract >> t2_bronze >> silver_score >> t3_silver >> t4_quality
-    t4_quality >> [t5_gold_accounts, t6_gold_merchants]
+    t4_quality >> validation_gate >> [t5_gold_accounts, t6_gold_merchants]
     [t5_gold_accounts, t6_gold_merchants] >> t7_reconciliation
     t7_reconciliation >> [t8_lineage, t9_report]
     [t8_lineage, t9_report] >> t10_notify

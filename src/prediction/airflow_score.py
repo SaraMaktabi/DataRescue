@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.collector.airflow_events import INCIDENTS_DIR, write_run_record
+from src.pipeline.validation import validation_case
 from src.prediction.generate_history import FEATURE_COLUMNS
 from src.prediction.portable_xgboost import ARTIFACT, PortableXGBoost
 
@@ -15,12 +16,14 @@ log = logging.getLogger(__name__)
 
 
 def previous_results(dag_id: str, run_id: str, task_id: str, before: datetime,
-                     directory: Path) -> list[dict]:
+                     directory: Path, scenario: str | None = None) -> list[dict]:
     results = []
     for path in directory.glob("*.json"):
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
             if (row["dag_id"], row["task_id"]) != (dag_id, task_id) or row["run_id"] == run_id:
+                continue
+            if row.get("validation_scenario") != scenario:
                 continue
             if row["status"] not in {"success", "failed"} or not row["ended_at"]:
                 continue
@@ -35,10 +38,11 @@ def previous_results(dag_id: str, run_id: str, task_id: str, before: datetime,
 def score_silver(metrics: dict | None, dag_id: str, run_id: str, task_id: str,
                  logical_date: datetime, *, artifact: Path = ARTIFACT,
                  incidents_dir: Path = INCIDENTS_DIR,
-                 output_dir: Path = PREDICTIONS_DIR) -> Path:
+                 output_dir: Path = PREDICTIONS_DIR,
+                 scenario: str | None = None) -> Path:
     now = datetime.now(timezone.utc)
     day = logical_date.date()
-    history = previous_results(dag_id, run_id, task_id, now, incidents_dir)
+    history = previous_results(dag_id, run_id, task_id, now, incidents_dir, scenario)
     previous = history[-1] if history else None
     features = dict.fromkeys(FEATURE_COLUMNS)
     features.update(
@@ -61,6 +65,8 @@ def score_silver(metrics: dict | None, dag_id: str, run_id: str, task_id: str,
         "status": "unavailable",
         "failure_score": None, "threshold": None, "alert": None, "error": None,
     }
+    if scenario:
+        record["validation_scenario"] = scenario
     try:
         if features["input_rows"] is None:
             raise ValueError("Mesures Bronze indisponibles.")
@@ -82,7 +88,8 @@ def predict_silver(**context) -> None:
     task = context["ti"]
     try:
         path = score_silver(task.xcom_pull(task_ids=bronze_task_id), task.dag_id,
-                            task.run_id, target_task_id, context["logical_date"])
+                            task.run_id, target_task_id, context["logical_date"],
+                            scenario=validation_case(context))
         log.info("Résultat de prédiction Silver enregistré dans %s", path)
     except Exception:
         log.exception("Impossible d'archiver le score Silver. La clôture continue.")

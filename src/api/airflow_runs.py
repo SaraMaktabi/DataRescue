@@ -17,6 +17,7 @@ class RunKey(BaseModel):
     dag_id: str
     run_id: str
     task_id: str
+    validation_scenario: Literal["nominal", "missing_amount"] | None = None
 
     def key(self) -> tuple[str, str, str]:
         return self.dag_id, self.run_id, self.task_id
@@ -79,10 +80,15 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
         runs.append((max(timestamps), {
             "dag_id": dag_id, "run_id": run_id, "task_id": task_id,
             "source": SOURCES[dag_id],
-            "prediction": prediction.model_dump(mode="json", exclude={"dag_id", "run_id", "task_id"})
+            "validation_scenario": (prediction.validation_scenario if prediction else None)
+            or (result.validation_scenario if result else None),
+            "prediction": prediction.model_dump(
+                mode="json", exclude={"dag_id", "run_id", "task_id", "validation_scenario"},
+            )
             if prediction else None,
             "result": result.model_dump(
                 mode="json", exclude={"dag_id": True, "run_id": True, "task_id": True,
+                                      "validation_scenario": True,
                                       "error": {"evidence"}},
             ) if result else None,
             "diagnosis": diagnosis,

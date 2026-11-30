@@ -23,6 +23,10 @@ class AirflowScoreTests(unittest.TestCase):
                 "duration_seconds": 7,
             }
             write_run_record(result | {"run_id": "previous"}, incidents)
+            write_run_record(result | {
+                "run_id": "validation", "validation_scenario": "missing_amount",
+                "ended_at": (now - timedelta(hours=1)).isoformat(), "duration_seconds": 99,
+            }, incidents)
             current_result = write_run_record(
                 result | {"run_id": current, "duration_seconds": 999}, incidents,
             )

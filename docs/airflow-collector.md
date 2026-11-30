@@ -112,8 +112,27 @@ Les deux dossiers attendus contiennent respectivement `status: success`
 avec `error: null` et `status: failed` avec
 `error.evidence.missing_columns: ["amount"]`.
 
-Pour essayer le collecteur sur le pipeline complet, déclencher
-`datarescue_daily_close` depuis [Airflow](http://localhost:8080) dans son
-environnement de développement. Une fois `silver_clean` terminée, chercher
-le `run_id` dans les fichiers dont `dag_id` vaut
-`datarescue_daily_close`. Les prérequis Spark et Delta du pipeline s’appliquent.
+## Vérifier Bronze → XGBoost → Silver avec Spark et Delta
+
+Dans [Airflow](http://localhost:8080), active `datarescue_daily_close`
+et choisis **Trigger DAG w/ config**. Lance le scénario `nominal`, attends
+qu’il se termine, puis lance `missing_amount`. Le champ du formulaire
+**Validation isolée du parcours Bronze → Silver** correspond à
+`validation_scenario`. En JSON, utilise respectivement
+`{"validation_scenario": "nominal"}` et
+`{"validation_scenario": "missing_amount"}`.
+
+Chaque run lit une copie des 1 000 premières lignes sous
+`data/scenarios/airflow_validation/` et écrit ses propres tables Delta. Le
+CSV original et les tables habituelles restent disponibles pour la clôture
+standard, dont le scénario est `off`. Le test nominal valide Silver et les
+contrôles qualité. Le deuxième scénario renomme `amount` dans la copie et
+Silver échoue sur le schéma après sa tentative de relance. Les scénarios
+isolés s’arrêtent avant Gold.
+Les résultats de validation restent exclus de l’historique utilisé pour
+calculer le score des clôtures habituelles.
+
+Dans [Prevyn](http://127.0.0.1:8000/#airflow), filtre **Clôture bancaire** puis
+clique sur **Actualiser**. Les deux lignes portent un libellé **Validation**.
+Vérifie le score et le statut de Silver, puis ouvre **R1 · Schéma** sur le
+cas en échec.

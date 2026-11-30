@@ -1,0 +1,36 @@
+import csv
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from src.pipeline.validation import prepare_source, transaction_table, validation_case
+
+
+class AirflowValidationTests(unittest.TestCase):
+    def test_validation_uses_a_separate_csv_and_delta_directory_per_run(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "original.csv"
+            source.write_text("transaction_id,amount\n1,15.00\n", encoding="utf-8")
+            baseline = source.read_bytes()
+            normal = {"run_id": "manual__normal", "params": {"validation_scenario": "nominal"}}
+            failure = {"run_id": "manual__schema", "params": {"validation_scenario": "missing_amount"}}
+            with (
+                patch("src.pipeline.validation.VALIDATION_DIR", root / "validation"),
+                patch("src.pipeline.validation.data_raw", return_value=source),
+            ):
+                self.assertEqual(prepare_source({}), source)
+                nominal_csv = prepare_source(normal)
+                broken_csv = prepare_source(failure)
+                self.assertNotEqual(nominal_csv.parent, broken_csv.parent)
+                for path, expected in [(nominal_csv, "amount"), (broken_csv, "amount_renamed")]:
+                    with path.open(encoding="utf-8", newline="") as stream:
+                        self.assertEqual(list(csv.reader(stream)), [["transaction_id", expected], ["1", "15.00"]])
+                self.assertEqual(transaction_table(normal, "silver"),
+                                 nominal_csv.parent / "delta" / "silver" / "transactions")
+                self.assertEqual(source.read_bytes(), baseline)
+
+    def test_unknown_scenario_does_not_fall_back_to_regular_data(self):
+        with self.assertRaises(ValueError):
+            validation_case({"params": {"validation_scenario": "typo"}})
