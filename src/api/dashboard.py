@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from src.api.airflow_runs import list_runs
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -228,6 +229,11 @@ def dashboard() -> dict:
         "repair_events": repair_events(DATA / "repair_audit.sqlite", report.get("input_sha256")),
         "prevention_events": repair_events(DATA / "prevention_audit.sqlite", report.get("input_sha256")),
     }
+
+
+@app.get("/api/airflow/executions")
+def airflow_executions() -> dict:
+    return {"executions": list_runs(ROOT / "data" / "airflow_predictions", ROOT / "data" / "incidents")}
 
 
 app.mount("/", StaticFiles(directory=ROOT / "frontend" / "dist", html=True, check_dir=False))

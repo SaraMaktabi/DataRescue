@@ -58,6 +58,12 @@ fichier a le même nom et les mêmes identifiants que son résultat dans
 `data/incidents/`. Si l’artefact ou les mesures manquent, le statut du score
 est `unavailable` et la décision d’alerte est nulle.
 
+Dans Prevyn, ouvre **Exécutions Airflow** dans la barre latérale ou utilise
+[la vue directe](http://127.0.0.1:8000/#airflow). Choisis **Démonstration**
+pour retrouver les scénarios de test, ou **Clôture bancaire** pour les
+exécutions du DAG principal. Clique sur **Actualiser** après un nouveau
+lancement.
+
 ```powershell
 Get-ChildItem data/airflow_predictions -Filter '*.json' | ForEach-Object {
   $score = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json

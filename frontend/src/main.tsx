@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
+import AirflowExecutions from './AirflowExecutions'
 import './style.css'
 
 type Prediction = {
@@ -349,13 +350,28 @@ function Comparison({ models }: { models: ModelComparison[] }) {
 
 const dashboardPages = {
   '#supervision': 'Vue d’ensemble',
-  '#executions': 'Exécutions',
+  '#executions': 'Exécutions simulées',
+  '#airflow': 'Exécutions Airflow',
   '#pipeline-cloture': 'Pipeline',
   '#modeles': 'Modèles',
 } as const
 
 type DashboardRoute = keyof typeof dashboardPages
 const executionRoute = '#executions/'
+
+function DashboardLayout({ view, children }: { view: DashboardRoute; children: ReactNode }) {
+  return <div className="app">
+    <aside className="dashboard-sidebar" aria-label="Navigation Prevyn">
+      <nav aria-label="Tableau de bord">
+        <a href="#accueil">Accueil</a>
+        {Object.entries(dashboardPages).map(([route, label]) =>
+          <a key={route} href={route} aria-current={view === route ? 'page' : undefined}>{label}</a>
+        )}
+      </nav>
+    </aside>
+    <main>{children}</main>
+  </div>
+}
 
 function executionId(route: string) {
   try {
@@ -403,16 +419,7 @@ function Dashboard({ data, view, runId }: { data: DashboardData; view: Dashboard
     window.location.hash = '#executions'
   }
 
-  return <div className="app">
-    <aside className="dashboard-sidebar" aria-label="Navigation Prevyn">
-      <nav aria-label="Tableau de bord">
-        <a href="#accueil">Accueil</a>
-        {Object.entries(dashboardPages).map(([route, label]) =>
-          <a key={route} href={route} aria-current={view === route ? 'page' : undefined}>{label}</a>
-        )}
-      </nav>
-    </aside>
-    <main>
+  return <DashboardLayout view={view}>
       {runId !== undefined ? (
         selected ? <Detail key={selected.run_id} row={selected} threshold={data.threshold}
           explanation={data.explanations[selected.run_id]} repairEvent={repairEvents[selected.run_id]}
@@ -512,8 +519,7 @@ function Dashboard({ data, view, runId }: { data: DashboardData; view: Dashboard
               </div>
             </section>}
       </>}
-    </main>
-  </div>
+  </DashboardLayout>
 }
 
 function DashboardPage({ view, runId }: { view: DashboardRoute; runId?: string }) {
@@ -544,6 +550,7 @@ function App() {
     if (route === '#pipeline') document.getElementById('pipeline')?.scrollIntoView()
   }, [route])
   if (route.startsWith(executionRoute)) return <DashboardPage view="#executions" runId={executionId(route)} />
+  if (route === '#airflow') return <DashboardLayout view="#airflow"><AirflowExecutions /></DashboardLayout>
   return Object.hasOwn(dashboardPages, route) ? <DashboardPage view={route as DashboardRoute} /> : <Landing />
 }
 

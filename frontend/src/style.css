@@ -111,6 +111,13 @@ button.metric:hover { border-color: var(--tone); }
 .reset-filters { display: inline-block; margin: 0 0 12px; padding: 3px 0; border: 0; background: transparent; color: var(--accent); font-size: .875rem; text-decoration: underline; }
 .filters select { appearance: none; width: 100%; border: 1px solid #b9aaac; border-radius: 7px; padding: 7px 22px 7px 8px; background: linear-gradient(45deg, transparent 50%, #645458 50%) calc(100% - 12px) 52% / 4px 4px no-repeat, linear-gradient(135deg, #645458 50%, transparent 50%) calc(100% - 8px) 52% / 4px 4px no-repeat #faf8f8; font-size: .875rem; }
 .table-scroll { overflow-x: auto; }
+.airflow-refresh { min-height: 42px; padding: 6px 14px; background: #fff; color: var(--accent); border: 1px solid var(--line); border-radius: 8px; font-weight: 700; }
+.airflow-refresh:hover:enabled { border-color: var(--accent); }
+.airflow-runs > .muted-text { margin-top: 4px; }
+.airflow-runs table { min-width: 690px; }
+.airflow-runs td { vertical-align: top; }
+.airflow-runs :is(small, code) { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--dim); font-size: .875rem; }
+.airflow-runs a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; }
 th, td { padding: 8px 6px; border-bottom: 1px solid #eee5e5; }
 th { color: var(--dim); font-weight: 600; }
