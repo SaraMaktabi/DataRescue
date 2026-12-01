@@ -33,7 +33,10 @@ if str(project_root) not in sys.path:
 
 from src.collector.airflow_events import collect_failure, collect_success
 from src.pipeline.silver.schema import SILVER_COLUMNS, validate_silver_schema
-from src.pipeline.validation import VALIDATION_CASES, prepare_source, transaction_source, transaction_table, validation_case
+from src.pipeline.validation import (
+    VALIDATION_CASES, pipeline_delta, prepare_source, report_directory,
+    transaction_source, transaction_table, validation_case,
+)
 from src.prediction.airflow_score import predict_silver
 from src.utils.logging import get_logger
 
@@ -162,20 +165,19 @@ def quality_check_transactions(**context) -> dict:
 
 
 def continue_to_gold(**context) -> bool:
-    return validation_case(context) is None
+    return validation_case(context) in (None, "full_gold")
 
 
 def gold_daily_account_summary(**context) -> dict:
     """Agrégats par compte et par jour."""
     from src.pipeline.gold.aggregate import build_daily_account_summary
-    from src.pipeline.paths import data_delta
     from src.pipeline.spark_session import get_spark
     from src.utils.logging import get_logger
 
     log = get_logger("dag_gold_accounts")
     spark = get_spark("DAG-Gold-Accounts")
 
-    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
     summary = build_daily_account_summary(silver)
     count = summary.count()
 
@@ -183,7 +185,7 @@ def gold_daily_account_summary(**context) -> dict:
         summary.write
         .format("delta")
         .mode("overwrite")
-        .save(str(data_delta("gold", "daily_account_summary")))
+        .save(str(pipeline_delta(context, "gold", "daily_account_summary")))
     )
 
     log.info("Gold daily_account_summary : %d lignes", count)
@@ -194,14 +196,13 @@ def gold_daily_account_summary(**context) -> dict:
 def gold_daily_merchant_summary(**context) -> dict:
     """Agrégats par marchand et par jour."""
     from src.pipeline.gold.aggregate import build_daily_merchant_summary
-    from src.pipeline.paths import data_delta
     from src.pipeline.spark_session import get_spark
     from src.utils.logging import get_logger
 
     log = get_logger("dag_gold_merchants")
     spark = get_spark("DAG-Gold-Merchants")
 
-    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
     merchant = build_daily_merchant_summary(silver)
     count = merchant.count()
 
@@ -209,7 +210,7 @@ def gold_daily_merchant_summary(**context) -> dict:
         merchant.write
         .format("delta")
         .mode("overwrite")
-        .save(str(data_delta("gold", "daily_merchant_summary")))
+        .save(str(pipeline_delta(context, "gold", "daily_merchant_summary")))
     )
 
     log.info("Gold daily_merchant_summary : %d lignes", count)
@@ -220,7 +221,6 @@ def gold_daily_merchant_summary(**context) -> dict:
 def gold_reconciliation_check(**context) -> dict:
     """Contrôle débits = crédits par jour (règle R7)."""
     from src.pipeline.gold.aggregate import build_reconciliation_check
-    from src.pipeline.paths import data_delta
     from src.pipeline.spark_session import get_spark
     from src.utils.logging import get_logger
     from pyspark.sql import functions as F
@@ -228,7 +228,7 @@ def gold_reconciliation_check(**context) -> dict:
     log = get_logger("dag_gold_recon")
     spark = get_spark("DAG-Gold-Recon")
 
-    silver = spark.read.format("delta").load(str(data_delta("silver", "transactions")))
+    silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
     recon = build_reconciliation_check(silver)
     count = recon.count()
     non_reconciled = recon.filter(~F.col("is_reconciled")).count()
@@ -237,7 +237,7 @@ def gold_reconciliation_check(**context) -> dict:
         recon.write
         .format("delta")
         .mode("overwrite")
-        .save(str(data_delta("gold", "reconciliation_check")))
+        .save(str(pipeline_delta(context, "gold", "reconciliation_check")))
     )
 
     log.info("Gold reconciliation_check : %d jours, %d non réconciliés", count, non_reconciled)
@@ -252,16 +252,17 @@ def lineage_update(**context) -> dict:
 
     log = get_logger("dag_lineage")
     g = build_lineage_graph()
-    save_graph(g)
+    save_graph(g, path=pipeline_delta(context, "lineage", "graph.json"))
     log.info("Lignage mis à jour : %d nœuds, %d arêtes", g.number_of_nodes(), g.number_of_edges())
     return {"nodes": g.number_of_nodes(), "edges": g.number_of_edges()}
 
 
 def report_export(**context) -> dict:
     """Export des tables Gold en CSV pour le reporting."""
-    from src.pipeline.gold.export import main as export_main
-    export_main()
-    return {"status": "exported"}
+    from src.pipeline.gold.export import export_reports
+
+    reports = export_reports(pipeline_delta(context, "gold"), report_directory(context))
+    return {"status": "exported", "reports": reports}
 
 
 def notify_completion(**context) -> dict:
@@ -285,8 +286,8 @@ with DAG(
     params={
         "validation_scenario": Param(
             "off", type="string", enum=["off", *VALIDATION_CASES],
-            title="Validation isolée du parcours Bronze → Silver",
-            description="off pour la clôture habituelle, nominal pour une copie du CSV et missing_amount pour une copie avec amount renommée.",
+            title="Scénario de validation isolée",
+            description="off pour la clôture habituelle, nominal et missing_amount pour les tests Silver, full_gold pour valider jusqu’aux rapports.",
         ),
     },
     default_args={

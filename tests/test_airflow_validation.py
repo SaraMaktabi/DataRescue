@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.pipeline.validation import prepare_source, transaction_table, validation_case
+from src.pipeline.validation import pipeline_delta, prepare_source, report_directory, transaction_table, validation_case
 
 
 class AirflowValidationTests(unittest.TestCase):
@@ -30,6 +30,18 @@ class AirflowValidationTests(unittest.TestCase):
                 self.assertEqual(transaction_table(normal, "silver"),
                                  nominal_csv.parent / "delta" / "silver" / "transactions")
                 self.assertEqual(source.read_bytes(), baseline)
+
+    def test_full_gold_keeps_reports_and_lineage_inside_validation_run(self):
+        context = {"run_id": "manual__gold", "params": {"validation_scenario": "full_gold"}}
+        with patch("src.pipeline.validation.VALIDATION_DIR", Path("isolated")):
+            directory = report_directory(context).parent
+            self.assertEqual(report_directory(context), directory / "reports")
+            self.assertEqual(pipeline_delta(context, "gold", "reconciliation_check"),
+                             directory / "delta" / "gold" / "reconciliation_check")
+            self.assertEqual(pipeline_delta(context, "lineage", "graph.json"),
+                             directory / "delta" / "lineage" / "graph.json")
+        with patch("src.pipeline.validation.data_reports", return_value=Path("regular-reports")):
+            self.assertEqual(report_directory({}), Path("regular-reports"))
 
     def test_unknown_scenario_does_not_fall_back_to_regular_data(self):
         with self.assertRaises(ValueError):

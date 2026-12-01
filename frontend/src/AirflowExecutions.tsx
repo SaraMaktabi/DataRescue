@@ -7,7 +7,7 @@ type Execution = {
   run_id: string
   task_id: string
   source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | null
+  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | null
   prediction: null | {
     scored_at: string
     status: 'scored' | 'unavailable'
@@ -34,7 +34,11 @@ type Execution = {
 }
 
 const sourceNames = { demo: 'Démonstration', pipeline: 'Clôture bancaire' }
-const scenarioNames = { nominal: 'Validation · cas normal', missing_amount: 'Validation · colonne renommée' }
+const scenarioNames = {
+  nominal: 'Validation · cas normal',
+  missing_amount: 'Validation · colonne renommée',
+  full_gold: 'Validation · clôture jusqu’à Gold',
+}
 const date = new Intl.DateTimeFormat('fr-FR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Casablanca',
 })

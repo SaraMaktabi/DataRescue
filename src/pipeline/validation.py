@@ -5,9 +5,9 @@ import hashlib
 from itertools import islice
 from pathlib import Path
 
-from src.pipeline.paths import data_delta, data_raw
+from src.pipeline.paths import data_delta, data_raw, data_reports
 
-VALIDATION_CASES = ("nominal", "missing_amount")
+VALIDATION_CASES = ("nominal", "missing_amount", "full_gold")
 VALIDATION_ROWS = 1000
 VALIDATION_DIR = Path(__file__).resolve().parents[2] / "data" / "scenarios" / "airflow_validation"
 
@@ -32,8 +32,17 @@ def transaction_source(context: dict) -> Path:
 
 
 def transaction_table(context: dict, layer: str) -> Path:
+    return pipeline_delta(context, layer, "transactions")
+
+
+def pipeline_delta(context: dict, *parts: str) -> Path:
     directory = validation_root(context)
-    return directory / "delta" / layer / "transactions" if directory else data_delta(layer, "transactions")
+    return directory / "delta" / Path(*parts) if directory else data_delta(*parts)
+
+
+def report_directory(context: dict) -> Path:
+    directory = validation_root(context)
+    return directory / "reports" if directory else data_reports()
 
 
 def prepare_source(context: dict) -> Path:

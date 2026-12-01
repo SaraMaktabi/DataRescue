@@ -21,10 +21,10 @@ GOLD_TABLES = [
 ]
 
 
-def export_table(spark, table_name: str) -> dict:
+def export_table(spark, table_name: str, *, gold_dir: Path, reports_dir: Path) -> dict:
     """Exporte une table Gold en CSV (un seul fichier, header inclus)."""
-    src = data_delta("gold", table_name)
-    dst = data_reports(f"{table_name}.csv")
+    src = gold_dir / table_name
+    dst = reports_dir / f"{table_name}.csv"
 
     df = spark.read.format("delta").load(str(src))
     count = df.count()
@@ -49,18 +49,19 @@ def export_table(spark, table_name: str) -> dict:
     return {"table": table_name, "rows": count, "path": str(dst)}
 
 
-def main() -> None:
+def export_reports(gold_dir: Path, reports_dir: Path) -> list[dict]:
     log.info("=== Export reporting Gold ===")
     spark = get_spark("Gold-Export")
+    try:
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        return [export_table(spark, name, gold_dir=gold_dir, reports_dir=reports_dir)
+                for name in GOLD_TABLES]
+    finally:
+        spark.stop()
 
-    data_reports("").mkdir(parents=True, exist_ok=True)
 
-    results = [export_table(spark, t) for t in GOLD_TABLES]
-    for r in results:
-        log.info("OK : %s", r)
-
-    spark.stop()
-    log.info("=== Terminé ===")
+def main() -> None:
+    export_reports(data_delta("gold"), data_reports())
 
 
 if __name__ == "__main__":

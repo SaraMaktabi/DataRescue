@@ -136,3 +136,25 @@ Dans [Prevyn](http://127.0.0.1:8000/#airflow), filtre **Clôture bancaire** puis
 clique sur **Actualiser**. Les deux lignes portent un libellé **Validation**.
 Vérifie le score et le statut de Silver, puis ouvre **R1 · Schéma** sur le
 cas en échec.
+
+## Vérifier la clôture jusqu'à Gold et au reporting
+
+Déclenche `datarescue_daily_close` avec `{"validation_scenario":"full_gold"}`.
+Comme le test nominal, ce scénario utilise une copie des 1 000 premières
+lignes. Il poursuit l'exécution après Silver vers les agrégats Gold, la
+réconciliation, le lignage et l'export.
+
+Les résultats se trouvent sous `data/scenarios/airflow_validation/<dossier-du-run>/` :
+
+- `delta/gold/` contient les trois tables Delta Gold.
+- `delta/lineage/graph.json` contient le graphe de lignage du run.
+- `reports/` contient les trois exports CSV, dont `reconciliation_check.csv`.
+
+Dans les détails de la tâche `report_export`, la sortie XCom donne les chemins
+complets des rapports. La ligne **Validation · clôture jusqu’à Gold** dans
+Prevyn présente la prévision et le résultat de Silver pour ce run. Le statut
+global de la clôture et l'export se vérifient dans Airflow.
+
+Un écart de réconciliation est renseigné dans le rapport via
+`is_reconciled = false`. Le contrôle peut réussir en tant que tâche Airflow
+tout en détectant un écart. Le blocage de la reprise reste à relier à R7.
