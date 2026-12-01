@@ -1,7 +1,7 @@
 """
 DAG de clôture journalière DataRescue.
 
-10 tâches métier, une tâche de prédiction et une condition de validation :
+10 tâches métier, une tâche de prédiction et deux contrôles de poursuite :
   1. extract_transactions          (capteur source)
   2. bronze_ingest                 (ingestion brute)
      predict_silver_failure       (score en mode observation)
@@ -12,6 +12,7 @@ DAG de clôture journalière DataRescue.
   7. gold_reconciliation_check     (réconciliation débits/crédits)
   8. lineage_update                (graphe NetworkX)
   9. report_export                 (export reporting)
+     check_recovery_allowed       (escalade R7 si écart)
  10. notify_completion             (clôture + audit)
 
 Exécution manuelle uniquement (schedule=None) pour le PFA.
@@ -38,6 +39,7 @@ from src.pipeline.validation import (
     transaction_source, transaction_table, validation_case,
 )
 from src.prediction.airflow_score import predict_silver
+from src.rules.reconciliation import RECOVERY_GATE_TASK, RECONCILIATION_TASK, check_recovery_allowed
 from src.utils.logging import get_logger
 
 log = get_logger("dag_daily_close")
@@ -228,21 +230,28 @@ def gold_reconciliation_check(**context) -> dict:
     log = get_logger("dag_gold_recon")
     spark = get_spark("DAG-Gold-Recon")
 
-    silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
-    recon = build_reconciliation_check(silver)
-    count = recon.count()
-    non_reconciled = recon.filter(~F.col("is_reconciled")).count()
-
-    (
-        recon.write
-        .format("delta")
-        .mode("overwrite")
-        .save(str(pipeline_delta(context, "gold", "reconciliation_check")))
-    )
+    try:
+        silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
+        recon = build_reconciliation_check(silver).cache()
+        count = recon.count()
+        mismatches = recon.filter(~F.coalesce(F.col("is_reconciled"), F.lit(False)))
+        non_reconciled = mismatches.count()
+        examples = [
+            {**row.asDict(), "date": row.date.isoformat()}
+            for row in mismatches.orderBy("date")
+            .select("date", "total_debits", "total_credits", "difference").limit(10).collect()
+        ] if non_reconciled else []
+        (
+            recon.write
+            .format("delta")
+            .mode("overwrite")
+            .save(str(pipeline_delta(context, "gold", "reconciliation_check")))
+        )
+    finally:
+        spark.stop()
 
     log.info("Gold reconciliation_check : %d jours, %d non réconciliés", count, non_reconciled)
-    spark.stop()
-    return {"days": count, "non_reconciled": non_reconciled}
+    return {"days": count, "non_reconciled": non_reconciled, "examples": examples}
 
 
 def lineage_update(**context) -> dict:
@@ -318,10 +327,17 @@ with DAG(
     t5_gold_accounts = PythonOperator(task_id="gold_daily_account_summary", python_callable=gold_daily_account_summary)
     t6_gold_merchants = PythonOperator(task_id="gold_daily_merchant_summary", python_callable=gold_daily_merchant_summary)
 
-    t7_reconciliation = PythonOperator(task_id="gold_reconciliation_check", python_callable=gold_reconciliation_check)
+    t7_reconciliation = PythonOperator(task_id=RECONCILIATION_TASK, python_callable=gold_reconciliation_check)
 
     t8_lineage = PythonOperator(task_id="lineage_update", python_callable=lineage_update)
     t9_report = PythonOperator(task_id="report_export", python_callable=report_export)
+    recovery_gate = PythonOperator(
+        task_id=RECOVERY_GATE_TASK,
+        python_callable=check_recovery_allowed,
+        retries=0,
+        on_success_callback=collect_success,
+        on_failure_callback=collect_failure,
+    )
     t10_notify = PythonOperator(task_id="notify_completion", python_callable=notify_completion)
 
     # Dépendances
@@ -329,4 +345,4 @@ with DAG(
     t4_quality >> validation_gate >> [t5_gold_accounts, t6_gold_merchants]
     [t5_gold_accounts, t6_gold_merchants] >> t7_reconciliation
     t7_reconciliation >> [t8_lineage, t9_report]
-    [t8_lineage, t9_report] >> t10_notify
+    [t8_lineage, t9_report] >> recovery_gate >> t10_notify

@@ -156,5 +156,19 @@ Prevyn présente la prévision et le résultat de Silver pour ce run. Le statut
 global de la clôture et l'export se vérifient dans Airflow.
 
 Un écart de réconciliation est renseigné dans le rapport via
-`is_reconciled = false`. Le contrôle peut réussir en tant que tâche Airflow
-tout en détectant un écart. Le blocage de la reprise reste à relier à R7.
+`is_reconciled = false`. Gold conserve les rapports et le lignage, puis
+`check_recovery_allowed` applique R7. En cas d'écart, cette tâche échoue sans
+réessai et bloque `notify_completion`. Prevyn affiche **Reprise refusée** et
+**Revue humaine requise**, avec le nombre de jours concernés et jusqu'à dix écarts.
+
+### Démonstration rapide de R7
+
+Déclenche `datarescue_reconciliation_demo` avec
+`{"simulate_mismatch":true}`. Dans Prevyn, filtre **Démonstration** et ouvre
+**R7 · Réconciliation** sur la ligne `check_recovery_allowed`. Le scénario de
+démo simule 100 de débits et 75 de crédits. Airflow bloque
+`notify_completion` et Prevyn affiche **Reprise refusée**. Avec
+`{"simulate_mismatch":false}`, le contrôle et la notification réussissent.
+
+La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
+La transmission à un canal externe et la reprise ciblée restent à implémenter.

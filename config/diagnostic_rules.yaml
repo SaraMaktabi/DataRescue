@@ -5,3 +5,11 @@ r1:
   probable_cause: "Le schéma reçu ne contient pas une ou plusieurs colonnes attendues. La source a pu les renommer ou les omettre."
   proposed_action: "Vérifier le contrat de la source et faire confirmer la correspondance avant de corriger le nom de colonne."
   validation: "Sur une copie des données, vérifier que toutes les colonnes attendues sont présentes et que leur type est compatible avec Silver."
+
+r7:
+  id: R7
+  label: Réconciliation
+  error_code: reconciliation_mismatch
+  probable_cause: "Les totaux des débits et des crédits diffèrent pour au moins une journée."
+  proposed_action: "Escalader l’écart pour revue humaine et vérifier les transactions et jointures en amont."
+  validation: "Corriger l’écart sur une copie et relancer le contrôle jusqu’à ce que toutes les journées soient réconciliées."

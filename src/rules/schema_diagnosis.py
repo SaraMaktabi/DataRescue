@@ -1,21 +1,8 @@
 """Applique la règle R1 aux indices collectés lors d'un échec Airflow."""
 
-from functools import lru_cache
-from pathlib import Path
-
-import yaml
 from pydantic import BaseModel, StrictBool, StrictStr, ValidationError
 
-RULES_FILE = Path(__file__).resolve().parents[2] / "config" / "diagnostic_rules.yaml"
-
-
-class Rule(BaseModel):
-    id: str
-    label: str
-    error_code: str
-    probable_cause: str
-    proposed_action: str
-    validation: str
+from src.rules.catalog import load_catalog
 
 
 class SchemaEvidence(BaseModel):
@@ -26,12 +13,6 @@ class SchemaEvidence(BaseModel):
     case_sensitive: StrictBool = True
 
 
-@lru_cache(maxsize=1)
-def load_rule() -> Rule:
-    data = yaml.safe_load(RULES_FILE.read_text(encoding="utf-8"))
-    return Rule.model_validate(data["r1"])
-
-
 def diagnose_schema(evidence: object) -> dict | None:
     if not isinstance(evidence, dict):
         return None
@@ -40,7 +21,7 @@ def diagnose_schema(evidence: object) -> dict | None:
     except ValidationError:
         return None
 
-    rule = load_rule()
+    rule = load_catalog()["r1"]
     if columns.error_code != rule.error_code:
         return None
     normalize = str if columns.case_sensitive else str.lower
