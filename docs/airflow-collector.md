@@ -64,7 +64,8 @@ pour retrouver les scénarios de test, ou **Clôture bancaire** pour les
 exécutions du DAG principal. Clique sur **Actualiser** après un nouveau
 lancement.
 
-Dans une ligne en échec avec une colonne manquante, ouvre **R1 · Schéma**.
+Sélectionne une exécution en échec pour consulter **R1 · Schéma**
+dans son panneau de détail.
 Le diagnostic vérifie que l’écart entre les colonnes attendues et observées
 correspond aux colonnes manquantes relevées par Airflow. Prevyn affiche les
 indices, la correction à faire confirmer et le contrôle à effectuer sur une
@@ -185,9 +186,9 @@ La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
    {"source_run_id": "validation-missing_amount-…", "confirm_mapping": true}
    ```
 
-3. Dans Prevyn, clique sur **Actualiser** et filtre **Bac à sable**. La ligne
-   `validate_schema_repair` affiche le résultat du test et le lien des logs.
-   Ouvre **Résultat des contrôles Silver** pour voir le renommage et le nombre de lignes.
+3. Dans Prevyn, clique sur **Actualiser** et filtre **Bac à sable**. Sélectionne
+   **Validation du correctif R1** pour voir le lien des logs et le panneau
+   **Résultat des contrôles Silver**.
 
 Le test lit une version précise de la table Bronze isolée de l’incident, applique
 `amount_renamed` → `amount` et exécute les mêmes transformations et contrôles
@@ -203,8 +204,8 @@ local de Prevyn, renseigne `DATARESCUE_AIRFLOW_USER` et
 `DATARESCUE_AIRFLOW_URL` vaut `http://localhost:8080` par défaut. Ces
 identifiants sont utilisés côté serveur.
 
-1. Dans **Exécutions Airflow → Bac à sable**, ouvre **Résultat des contrôles Silver**
-   sur une correction validée et vérifie le renommage.
+1. Dans **Exécutions Airflow → Bac à sable**, sélectionne une correction validée,
+   puis vérifie le renommage dans **Résultat des contrôles Silver**.
 2. Saisis ton nom, puis clique sur **Approuver et relancer Silver**. Prevyn
    journalise ce nom déclaré, la date, le résultat approuvé et l’identifiant
    unique de la reprise pour cette version Bronze. Le nom saisi sert à l’audit

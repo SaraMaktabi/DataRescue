@@ -23,7 +23,7 @@ export default function Landing() {
       <div className="landing-copy">
         <p className="landing-kicker">Supervision des pipelines de données</p>
         <h1>Suivez vos pipelines.<br /><span>Anticipez les pannes.</span></h1>
-        <p className="landing-summary">Explorez les alertes de la clôture bancaire, comprenez les facteurs de risque et comparez les prédictions aux résultats simulés.</p>
+        <p className="landing-summary">Suivez les alertes de la clôture bancaire, consultez les résultats Airflow et approuvez les reprises validées.</p>
         <a className="landing-action" href="#supervision">Accéder au tableau de bord</a>
       </div>
     </main>
@@ -35,7 +35,7 @@ export default function Landing() {
         </div>
         <div className="pipeline-window-copy">
           <h2 id="pipeline-feature-title">De la donnée brute<br />à l’alerte.</h2>
-          <p>La clôture bancaire ingère les données, les transforme et contrôle les résultats. Le prédicteur estime le risque de panne pour chaque tâche.</p>
+          <p>La clôture bancaire ingère les données, les transforme et contrôle les résultats. Le prédicteur estime le risque avant le nettoyage Silver.</p>
           <ul aria-label="Étapes du pipeline"><li>Bronze</li><li>Silver</li><li>Gold</li></ul>
         </div>
       </div>

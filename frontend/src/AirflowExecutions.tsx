@@ -1,284 +1,290 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import {
+  type Diagnosis, type Execution, type Source, type StatusFilter,
+  airflowUrl, amount, approvalCandidates, date, decisionLabel, executionKey, executionStatus, executionsHref,
+  isCompletedRecovery, number, recordedAt, recoveryLabels, scenarioNames, score, sourceNames, taskNames,
+} from './airflow'
 
-type Source = 'demo' | 'pipeline' | 'sandbox' | 'recovery'
-type Recovery = {
-  run_id: string
-  sandbox_run_id: string
-  approved_by: string
-  approved_at: string
-  status: 'approved' | 'submitted' | 'prepared' | 'completed' | 'refused' | 'failed'
-  backup_created: boolean
+const statuses: Record<StatusFilter, string> = {
+  failed: 'Échecs', success: 'Réussites', approval: 'À approuver', refused: 'Reprises refusées', completed: 'Reprises terminées',
 }
-type Diagnosis = {
-  label: string
-  probable_cause: string
-  proposed_action: string
-  validation: string
-} & ({
-  id: 'R1'
-  missing_columns: string[]
-  expected_columns: string[]
-  observed_columns: string[]
-} | {
-  id: 'R7'
-  days: number
-  non_reconciled: number
-  examples: { date: string; total_debits: number; total_credits: number; difference: number }[]
-  recovery_allowed: false
-  escalation: 'human_review_required'
-})
+const pageSize = 9
 
-type Execution = {
-  dag_id: string
-  run_id: string
-  task_id: string
-  source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'schema_recovery' | null
-  prediction: null | {
-    scored_at: string
-    status: 'scored' | 'unavailable'
-    failure_score: number | null
-    threshold: number | null
-    alert: boolean | null
-  }
-  result: null | {
-    collected_at: string
-    status: 'success' | 'failed'
-    log_url: string | null
-    error: { message: string } | null
-    sandbox_validation: null | {
-      source_run_id: string
-      source_column: string
-      target_column: string
-      bronze_version: number
-      input_rows: number
-      validated_rows: number
-      duplicates: number
-      critical_nulls: number
-    }
-  }
-  diagnosis: Diagnosis | null
-  recovery?: Recovery | null
+function RunBadge({ row }: { row: Execution }) {
+  const status = executionStatus(row)
+  return <span className={`badge ${status.tone}`}>{status.label}</span>
 }
-
-const sourceNames = {
-  demo: 'Démonstration', pipeline: 'Clôture bancaire', sandbox: 'Bac à sable', recovery: 'Reprise ciblée',
-}
-const scenarioNames = {
-  nominal: 'Validation · cas normal',
-  missing_amount: 'Validation · colonne renommée',
-  full_gold: 'Validation · clôture jusqu’à Gold',
-  schema_recovery: 'Correctif R1 approuvé',
-}
-const recoveryLabels: Record<Recovery['status'], string> = {
-  approved: 'Approuvée · en attente d’envoi',
-  submitted: 'Envoyée à Airflow',
-  prepared: 'Sauvegarde vérifiée · traitement en cours',
-  completed: 'Reprise terminée',
-  refused: 'Reprise refusée · R7',
-  failed: 'Échec de la reprise',
-}
-const date = new Intl.DateTimeFormat('fr-FR', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Casablanca',
-})
-const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
-const amount = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const pageSize = 12
 
 function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diagnosis }) {
-  return <details className="airflow-diagnosis">
-    <summary>{diagnosis.id} · {diagnosis.label}</summary>
+  const sandboxLink = diagnosis.id === 'R1' && row.source === 'pipeline' && row.validation_scenario === 'missing_amount'
+  return <section className="detail-section" aria-labelledby="diagnosis-heading">
+    <h3 id="diagnosis-heading">{diagnosis.id} · {diagnosis.label}</h3>
     <p>{diagnosis.probable_cause}</p>
-    <dl>
-      {diagnosis.id === 'R1' ? <>
-        <dt>Colonnes manquantes</dt><dd>{diagnosis.missing_columns.join(', ')}</dd>
-        <dt>Colonnes attendues</dt><dd>{diagnosis.expected_columns.join(', ')}</dd>
-        <dt>Colonnes observées</dt><dd>{diagnosis.observed_columns.join(', ') || 'Aucune'}</dd>
-      </> : <>
-        <dt>Jours non réconciliés</dt><dd>{diagnosis.non_reconciled} sur {diagnosis.days}</dd>
-        {diagnosis.examples.map(item => <div key={item.date}>
-          <dt>{item.date}</dt>
-          <dd>Débits {amount.format(item.total_debits)} · Crédits {amount.format(item.total_credits)} · Écart {amount.format(item.difference)}</dd>
-        </div>)}
-        <dt>Escalade</dt><dd>Revue humaine requise</dd>
-      </>}
-      <dt>{diagnosis.id === 'R1' ? 'Correction proposée' : 'Action proposée'}</dt><dd>{diagnosis.proposed_action}</dd>
-      <dt>Validation</dt><dd>{diagnosis.validation}</dd>
+    {diagnosis.id === 'R1' ? <dl className="data-points">
+      <div><dt>Colonnes manquantes</dt><dd>{diagnosis.missing_columns.join(', ')}</dd></div>
+      <div><dt>Colonnes attendues</dt><dd>{diagnosis.expected_columns.join(', ')}</dd></div>
+      <div><dt>Colonnes observées</dt><dd>{diagnosis.observed_columns.join(', ') || 'Aucune'}</dd></div>
+    </dl> : <>
+      <p className="diagnosis-line">Jours non réconciliés · <strong>{number.format(diagnosis.non_reconciled)} sur {number.format(diagnosis.days)}</strong></p>
+      {diagnosis.examples.map(item => <div className="difference-card" key={item.date}>
+        <time dateTime={item.date}>{item.date.split('-').reverse().join('/')}</time>
+        <dl>
+          <div><dt>Débits</dt><dd>{amount.format(item.total_debits)}</dd></div>
+          <div><dt>Crédits</dt><dd>{amount.format(item.total_credits)}</dd></div>
+          <div className="rose"><dt>Écart</dt><dd>{amount.format(item.difference)}</dd></div>
+        </dl>
+      </div>)}
+      <p className="diagnosis-line"><strong>Revue humaine requise</strong></p>
+    </>}
+    <dl className="data-points decision-notes">
+      <div><dt>Action proposée</dt><dd>{diagnosis.proposed_action}</dd></div>
+      <div><dt>Validation</dt><dd>{diagnosis.validation}</dd></div>
     </dl>
-    {diagnosis.id === 'R1' && row.source === 'pipeline' && row.validation_scenario === 'missing_amount' && row.result?.log_url &&
-      <p><a href={new URL('/dags/datarescue_schema_repair_sandbox/grid', row.result.log_url).href}
-        target="_blank" rel="noreferrer">Ouvrir le bac à sable dans Airflow</a></p>}
-  </details>
+    {sandboxLink &&
+      <a className="text-link" href={airflowUrl('/dags/datarescue_schema_repair_sandbox/grid', row.result?.log_url)}
+        target="_blank" rel="noreferrer">Ouvrir le bac à sable dans Airflow <span aria-hidden="true">↗</span></a>}
+  </section>
 }
 
-function RecoveryApproval({ row, onChange }: { row: Execution; onChange: () => void }) {
+function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () => void }) {
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
   const recovery = row.recovery
   const canSubmit = !recovery || (recovery.sandbox_run_id === row.run_id && recovery.status === 'approved')
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const approvedBy = recovery?.approved_by ?? name.trim()
+    if (pending || !approvedBy) return
     setPending(true)
     setError('')
+    setFeedback('')
     try {
       const response = await fetch('/api/airflow/recoveries', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sandbox_run_id: row.run_id, approved_by: recovery?.approved_by ?? name, confirmed: true }),
+        body: JSON.stringify({ sandbox_run_id: row.run_id, approved_by: approvedBy, confirmed: true }),
       })
       if (!response.ok) {
-        const body: { detail?: string } = await response.json()
-        throw new Error(typeof body.detail === 'string' ? body.detail : 'La demande de reprise a échoué.')
+        const body: { detail?: string } | null = await response.json().catch(() => null)
+        throw new Error(typeof body?.detail === 'string' ? body.detail : 'La demande de reprise a échoué.')
       }
+      setFeedback('Demande envoyée à Airflow.')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'La demande de reprise a échoué.')
     } finally {
-      onChange()
       setPending(false)
+      onRefresh()
     }
   }
 
-  const logUrl = row.result?.log_url
-  const airflowUrl = recovery && logUrl
-    ? new URL('/dags/datarescue_schema_recovery/grid?dag_run_id=' + encodeURIComponent(recovery.run_id), logUrl).href
-    : null
-  return <div className="airflow-recovery">
-    {recovery && <>
+  return <div className="recovery-box">
+    <h4>Approbation de la reprise</h4>
+    {recovery && <div className="recovery-state">
       <strong>{recoveryLabels[recovery.status]}</strong>
-      <small>Approuvée par {recovery.approved_by} · {date.format(new Date(recovery.approved_at))}</small>
-      {recovery.backup_created && <small>Copie Delta de Bronze vérifiée</small>}
-      {airflowUrl && recovery.status !== 'approved' && <a href={airflowUrl} target="_blank" rel="noreferrer">Suivre la reprise dans Airflow</a>}
-    </>}
-    {canSubmit && <form onSubmit={submit}>
+      <p>Approuvée par {recovery.approved_by} · {date.format(new Date(recovery.approved_at))}</p>
+      {recovery.backup_created && <p>Copie Delta de Bronze vérifiée</p>}
+      {recovery.status !== 'approved' &&
+        <a className="text-link" target="_blank" rel="noreferrer"
+          href={airflowUrl('/dags/datarescue_schema_recovery/grid?dag_run_id=' + encodeURIComponent(recovery.run_id), row.result?.log_url)}>
+          Suivre la reprise dans Airflow <span aria-hidden="true">↗</span>
+        </a>}
+    </div>}
+    {canSubmit && <form className="recovery-form" onSubmit={submit}>
       {!recovery && <label>Nom de la personne qui approuve
         <input value={name} onChange={event => setName(event.target.value)} maxLength={100} required />
       </label>}
-      <button className="airflow-refresh" disabled={pending || (!recovery && !name.trim())}>
+      <button className="button button-primary" disabled={pending || !!feedback || (!recovery && !name.trim())}>
         {pending ? 'Envoi en cours…' : recovery ? 'Réessayer l’envoi vers Airflow' : 'Approuver et relancer Silver'}
       </button>
     </form>}
-    {error && <p role="alert">{error}</p>}
+    {feedback && <p role="status">{feedback}</p>}
+    {error && <p className="notice-error" role="alert">{error}</p>}
   </div>
 }
 
-export default function AirflowExecutions() {
-  const [executions, setExecutions] = useState<Execution[]>([])
-  const [source, setSource] = useState<Source | 'all'>('all')
-  const [page, setPage] = useState(0)
-  const [revision, setRevision] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+function PredictionDetails({ row }: { row: Execution }) {
+  const { prediction, result } = row
+  if (!prediction) return null
+  const hasScore = prediction.status === 'scored' && prediction.failure_score !== null
+  const observed = !hasScore || prediction.alert === null || !result ? null :
+    prediction.alert ? (result.status === 'failed' ? 'Panne détectée' : 'Fausse alerte') :
+      result.status === 'failed' ? 'Panne manquée' : null
+  return <section className="detail-section" aria-labelledby="prediction-heading">
+    <h3 id="prediction-heading">Prévision avant la tâche</h3>
+    {hasScore ? <div className="prediction-result">
+      <strong>{score.format(prediction.failure_score!)}</strong>
+      <div><p>{decisionLabel(prediction.alert)}{prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</p>
+        <small>{date.format(new Date(prediction.scored_at))}</small>
+      </div>
+    </div> : <p>Score indisponible pour cette tâche.</p>}
+    {observed && <p className="prediction-outcome">{observed}</p>}
+  </section>
+}
 
-  useEffect(() => {
-    const request = new AbortController()
-    fetch('/api/airflow/executions', { signal: request.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error('Impossible de charger les exécutions Airflow.')
-        const data: { executions: Execution[] } = await response.json()
-        setExecutions(data.executions)
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setError('Impossible de charger les exécutions Airflow.')
-      })
-      .finally(() => {
-        if (!request.signal.aborted) setLoading(false)
-      })
-    return () => request.abort()
-  }, [revision])
+function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execution[]; onRefresh: () => void }) {
+  const [copyStatus, setCopyStatus] = useState('')
+  const sandbox = row.result?.sandbox_validation
+  const origin = sandbox && rows.find(entry => entry.source === 'pipeline' && entry.run_id === sandbox.source_run_id &&
+    entry.task_id === 'silver_clean')
+  const timestamp = recordedAt(row)
+  const scenario = row.validation_scenario && scenarioNames[row.validation_scenario]
 
-  const visible = executions.filter(row => source === 'all' || row.source === source)
-  const first = page * pageSize
-  const refresh = () => {
-    setLoading(true)
-    setError('')
-    setPage(0)
-    setRevision(value => value + 1)
+  async function copyRunId() {
+    try {
+      await navigator.clipboard.writeText(row.run_id)
+      setCopyStatus('Identifiant copié.')
+    } catch {
+      setCopyStatus('Sélectionne le texte pour copier l’identifiant.')
+    }
   }
 
   return <>
-    <header className="intro">
-      <div><p className="eyebrow">Supervision de la clôture bancaire</p><h1>Exécutions Airflow</h1></div>
-      <button className="airflow-refresh" onClick={refresh} disabled={loading}>Actualiser</button>
+    <header className="detail-head">
+      <div className="detail-context"><span>{sourceNames[row.source]}</span>
+        {timestamp && <time dateTime={timestamp}>{date.format(new Date(timestamp))}</time>}
+      </div>
+      <h2 id="execution-title" tabIndex={-1}>{taskNames[row.task_id] ?? row.task_id}</h2>
+      <div className="detail-actions">
+        <RunBadge row={row} />
+        {row.result?.log_url && <a className="text-link" href={row.result.log_url}
+          target="_blank" rel="noreferrer">Voir les logs <span aria-hidden="true">↗</span></a>}
+      </div>
+      <div className="run-identity">
+        {scenario && <small>{scenario}</small>}
+        <code>{row.run_id}</code>
+        <button className="text-link" onClick={() => void copyRunId()}>Copier l’identifiant</button>
+        {copyStatus && <small role="status">{copyStatus}</small>}
+      </div>
     </header>
-    <section className="panel runs airflow-runs" aria-labelledby="airflow-runs-heading">
-      <div className="section-heading">
-        <h2 id="airflow-runs-heading">Prévision et résultat</h2>
-        <span className="muted-text" aria-live="polite">{visible.length} exécution{visible.length === 1 ? '' : 's'}</span>
-      </div>
-      <p className="muted-text">L’heure affichée est celle du Maroc.</p>
-      <div className="filters">
-        <label>Source<select value={source} onChange={event => {
-          setSource(event.target.value as Source | 'all')
-          setPage(0)
-        }}>
-          <option value="all">Toutes les sources</option>
-          <option value="demo">Démonstration</option>
-          <option value="pipeline">Clôture bancaire</option>
-          <option value="sandbox">Bac à sable</option>
-          <option value="recovery">Reprise ciblée</option>
-        </select></label>
-      </div>
-      {loading && <p role="status">Chargement des exécutions…</p>}
-      {error && <p role="alert">{error}</p>}
-      {!loading && !error && !visible.length && <p>Aucune exécution enregistrée pour cette source.</p>}
-      {!!visible.length && <>
-        <div className="table-scroll">
-          <table>
-            <thead><tr><th>Exécution</th><th>Prévision avant la tâche</th><th>Résultat Airflow</th><th>Logs</th></tr></thead>
-            <tbody>{visible.slice(first, first + pageSize).map(row => {
-              const { prediction, result } = row
-              const sandbox = result?.sandbox_validation
-              const recordedAt = prediction?.scored_at ?? result?.collected_at
-              return <tr key={JSON.stringify([row.dag_id, row.run_id, row.task_id])}>
-                <td>
-                  <strong>{row.task_id}</strong>
-                  <small>{sourceNames[row.source]}{recordedAt && ` · ${date.format(new Date(recordedAt))}`}</small>
-                  {row.validation_scenario && <small>{scenarioNames[row.validation_scenario]}</small>}
-                  <code>{row.run_id}</code>
-                </td>
-                <td>{prediction?.status === 'scored' && prediction.failure_score !== null ? <>
-                  <strong className="tabular">{score.format(prediction.failure_score)}</strong>
-                  <small>{prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}{prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</small>
-                </> : <span>{row.source === 'sandbox' ? 'Test de correction' :
-                  row.task_id === 'prepare_recovery' ? 'Contrôle avant relance' :
-                  row.task_id === 'check_recovery_allowed' ? 'Contrôle après Gold' :
-                  row.source === 'recovery' ? 'Reprise ciblée' :
-                  prediction ? 'Score indisponible' : 'Aucune prévision enregistrée'}</span>}</td>
-                <td>{result ? <>
-                  <span className={`badge ${result.status === 'success' ? 'mint' : 'rose'}`}>
-                    {row.diagnosis?.id === 'R7' ? 'Reprise refusée' : sandbox ? 'Correction validée en bac à sable' :
-                      row.task_id === 'prepare_recovery' && result.status === 'success' ? 'Sauvegarde vérifiée' :
-                      result.status === 'success' ? 'Réussite' : 'Échec'}
-                  </span>
-                  {result.status === 'success' && prediction?.alert === true && <small>Fausse alerte</small>}
-                  {result.status === 'failed' && prediction?.alert === false && <small>Panne manquée</small>}
-                  {result.error && <small>{result.error.message}</small>}
-                  {row.diagnosis && <IncidentDiagnosis row={row} diagnosis={row.diagnosis} />}
-                  {sandbox && <details className="airflow-diagnosis">
-                    <summary>Résultat des contrôles Silver</summary>
-                    <dl>
-                      <dt>Incident d’origine</dt><dd><code>{sandbox.source_run_id}</code></dd>
-                      <dt>Renommage testé</dt><dd><code>{sandbox.source_column} → {sandbox.target_column}</code></dd>
-                      <dt>Version Delta Bronze</dt><dd>{sandbox.bronze_version}</dd>
-                      <dt>Lignes Silver validées</dt><dd>{sandbox.validated_rows} sur {sandbox.input_rows}</dd>
-                      <dt>Contrôles qualité</dt><dd>{sandbox.duplicates} doublon · {sandbox.critical_nulls} valeur critique manquante</dd>
-                    </dl>
-                    <RecoveryApproval row={row} onChange={() => setRevision(value => value + 1)} />
-                  </details>}
-                </> : 'Résultat en attente'}</td>
-                <td>{result?.log_url ? <a href={result.log_url} target="_blank" rel="noreferrer" aria-label={`Voir les logs Airflow de ${row.run_id} dans un nouvel onglet`}>Voir les logs</a> : '—'}</td>
-              </tr>
-            })}</tbody>
-          </table>
-        </div>
-        {visible.length > pageSize && <div className="pagination">
-          <button disabled={page === 0} onClick={() => setPage(page - 1)}>Précédent</button>
-          <span>{first + 1}–{Math.min(first + pageSize, visible.length)} sur {visible.length}</span>
-          <button disabled={first + pageSize >= visible.length} onClick={() => setPage(page + 1)}>Suivant</button>
-        </div>}
-      </>}
-    </section>
+    {row.result?.error && !row.diagnosis && <p className="task-error">{row.result.error.message}</p>}
+    <PredictionDetails row={row} />
+    {row.diagnosis && <IncidentDiagnosis row={row} diagnosis={row.diagnosis} />}
+    {sandbox && <section className="detail-section" aria-labelledby="sandbox-heading">
+      <h3 id="sandbox-heading">Résultat des contrôles Silver</h3>
+      <div className="sandbox-rename"><code>{sandbox.source_column}</code><span aria-label="vers">→</span><code>{sandbox.target_column}</code></div>
+      <dl className="data-points">
+        <div><dt>Lignes Silver validées</dt><dd>{number.format(sandbox.validated_rows)} sur {number.format(sandbox.input_rows)}</dd></div>
+        <div><dt>Contrôles qualité</dt><dd>{sandbox.duplicates} doublon · {sandbox.critical_nulls} valeur critique manquante</dd></div>
+        <div><dt>Version Delta Bronze</dt><dd>{sandbox.bronze_version}</dd></div>
+        <div><dt>Incident d’origine</dt><dd>{origin ?
+          <a className="text-link" href={executionsHref({ row: origin })}>{sandbox.source_run_id}</a> :
+          <code>{sandbox.source_run_id}</code>}</dd></div>
+      </dl>
+      <RecoveryApproval row={row} onRefresh={onRefresh} />
+    </section>}
   </>
+}
+
+export default function AirflowExecutions({ rows, filters, onRefresh }: {
+  rows: Execution[]; filters: URLSearchParams; onRefresh: () => void
+}) {
+  const requestedSource = filters.get('source') ?? ''
+  const requestedStatus = filters.get('status') ?? ''
+  const [source, setSource] = useState<Source | 'tracked'>(Object.hasOwn(sourceNames, requestedSource)
+    ? requestedSource as Source : 'tracked')
+  const [status, setStatus] = useState<StatusFilter | ''>(Object.hasOwn(statuses, requestedStatus)
+    ? requestedStatus as StatusFilter : '')
+  const [query, setQuery] = useState(filters.get('q') ?? '')
+  const [initialSelection] = useState(filters.get('execution'))
+  const [selection, setSelection] = useState(initialSelection)
+  const [page, setPage] = useState<number | null>(null)
+  const inspector = useRef<HTMLElement>(null)
+  const resultsHeading = useRef<HTMLHeadingElement>(null)
+  const pendingApprovals = status === 'approval' ? new Set(approvalCandidates(rows).map(executionKey)) : null
+  const term = query.trim().toLocaleLowerCase('fr-FR')
+  const visible = rows.filter(row => {
+    if (source === 'tracked' ? row.source === 'demo' : row.source !== source) return false
+    if (pendingApprovals && !pendingApprovals.has(executionKey(row))) return false
+    if ((status === 'failed' || status === 'success') && row.result?.status !== status) return false
+    if (status === 'refused' && row.diagnosis?.id !== 'R7') return false
+    if (status === 'completed' && !isCompletedRecovery(row)) return false
+    return !term || [row.run_id, row.task_id, taskNames[row.task_id], row.diagnosis?.id, row.diagnosis?.label]
+      .some(item => item?.toLocaleLowerCase('fr-FR').includes(term))
+  })
+  const index = visible.findIndex(row => executionKey(row) === selection)
+  const pageCount = Math.ceil(visible.length / pageSize)
+  const currentPage = Math.min(page ?? Math.max(0, Math.floor(index / pageSize)), Math.max(0, pageCount - 1))
+  const first = currentPage * pageSize
+  const currentRows = visible.slice(first, first + pageSize)
+  const selectedRow = rows.find(row => executionKey(row) === selection) ?? currentRows[0]
+
+  useEffect(() => {
+    if (initialSelection && window.matchMedia('(max-width: 860px)').matches) {
+      inspector.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [initialSelection])
+
+  function resetPage() {
+    setSelection(null)
+    setPage(0)
+  }
+
+  function open(row: Execution) {
+    setSelection(executionKey(row))
+    setPage(currentPage)
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      requestAnimationFrame(() => {
+        inspector.current?.scrollIntoView({ block: 'start' })
+        inspector.current?.querySelector('h2')?.focus({ preventScroll: true })
+      })
+    }
+  }
+
+  return <div className="executions">
+    <div className="filter-bar">
+      <label className="run-search">Rechercher une exécution
+        <input type="search" value={query} placeholder="Identifiant, tâche ou règle…"
+          onChange={event => { setQuery(event.target.value); resetPage() }} />
+      </label>
+      <label>Source
+        <select value={source} onChange={event => { setSource(event.target.value as Source | 'tracked'); resetPage() }}>
+          <option value="tracked">Suivi de clôture</option>
+          {Object.entries(sourceNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label>Résultat
+        <select value={status} onChange={event => { setStatus(event.target.value as StatusFilter | ''); resetPage() }}>
+          <option value="">Tous les résultats</option>
+          {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+    <div className="execution-workspace">
+      <section className="panel results-panel" aria-labelledby="results-title">
+        <header className="section-heading"><h2 id="results-title" tabIndex={-1} ref={resultsHeading}>Exécutions enregistrées</h2>
+          <span className="result-count" aria-live="polite">{number.format(visible.length)}</span>
+        </header>
+        {currentRows.length ? <ul className="results-list">{currentRows.map(row => {
+          const key = executionKey(row)
+          const timestamp = recordedAt(row)
+          const selected = selectedRow && executionKey(selectedRow) === key
+          return <li key={key}>
+            <button className="result-item" onClick={() => open(row)} aria-pressed={selected} aria-controls="execution-inspector">
+              <span className="result-source">{sourceNames[row.source]}{timestamp && ` · ${date.format(new Date(timestamp))}`}</span>
+              <span className="result-title"><strong>{taskNames[row.task_id] ?? row.task_id}</strong><RunBadge row={row} /></span>
+              <code title={row.run_id}>{row.run_id}</code>
+              {row.recovery && <small>{recoveryLabels[row.recovery.status]}</small>}
+            </button>
+          </li>
+        })}</ul> : <p className="empty-copy">Aucune exécution pour ces filtres.</p>}
+        {pageCount > 1 && <div className="pagination">
+          <button className="button button-secondary" disabled={currentPage === 0} onClick={() => { setPage(currentPage - 1); setSelection(null) }}>Précédent</button>
+          <span>{first + 1}–{Math.min(first + pageSize, visible.length)} sur {visible.length}</span>
+          <button className="button button-secondary" disabled={currentPage >= pageCount - 1} onClick={() => { setPage(currentPage + 1); setSelection(null) }}>Suivant</button>
+        </div>}
+      </section>
+      {selectedRow && <aside id="execution-inspector" className="panel execution-inspector" ref={inspector}
+        aria-labelledby="execution-title">
+        <button className="text-link back-to-results" onClick={() => resultsHeading.current?.focus()}>← Retour aux exécutions</button>
+        <ExecutionDetail key={executionKey(selectedRow)} row={selectedRow} rows={rows} onRefresh={() => {
+          setSelection(executionKey(selectedRow))
+          onRefresh()
+        }} />
+      </aside>}
+    </div>
+  </div>
 }

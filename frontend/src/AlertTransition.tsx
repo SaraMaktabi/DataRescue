@@ -56,7 +56,7 @@ export default function AlertTransition() {
         <div>
           <p className="landing-kicker">Supervision</p>
           <h2 id="alert-reveal-title">Que s’est-il réellement passé&nbsp;?</h2>
-          <p>Comparez le risque prédit au résultat simulé et consultez les facteurs SHAP des alertes expliquées.</p>
+          <p>Comparez le risque prédit au résultat Airflow et consultez le diagnostic et les décisions de reprise.</p>
           <a className="landing-action" href="#supervision">Explorer les résultats</a>
         </div>
       </section>

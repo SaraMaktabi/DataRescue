@@ -1,0 +1,161 @@
+export const sourceNames = {
+  pipeline: 'Clôture bancaire', sandbox: 'Bac à sable', recovery: 'Reprise ciblée', demo: 'Démonstration',
+}
+
+export type Source = keyof typeof sourceNames
+export type StatusFilter = 'failed' | 'success' | 'approval' | 'refused' | 'completed'
+
+export type Recovery = {
+  run_id: string
+  sandbox_run_id: string
+  approved_by: string
+  approved_at: string
+  status: 'approved' | 'submitted' | 'prepared' | 'completed' | 'refused' | 'failed'
+  backup_created: boolean
+}
+
+export type Diagnosis = {
+  label: string
+  probable_cause: string
+  proposed_action: string
+  validation: string
+} & ({
+  id: 'R1'
+  missing_columns: string[]
+  expected_columns: string[]
+  observed_columns: string[]
+} | {
+  id: 'R7'
+  days: number
+  non_reconciled: number
+  examples: { date: string; total_debits: number; total_credits: number; difference: number }[]
+  recovery_allowed: false
+  escalation: 'human_review_required'
+})
+
+export type Execution = {
+  dag_id: string
+  run_id: string
+  task_id: string
+  source: Source
+  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'schema_recovery' | null
+  prediction: null | {
+    scored_at: string
+    status: 'scored' | 'unavailable'
+    failure_score: number | null
+    threshold: number | null
+    alert: boolean | null
+  }
+  result: null | {
+    collected_at: string
+    status: 'success' | 'failed'
+    log_url: string | null
+    error: { message: string } | null
+    sandbox_validation: null | {
+      source_run_id: string
+      source_column: string
+      target_column: string
+      bronze_version: number
+      input_rows: number
+      validated_rows: number
+      duplicates: number
+      critical_nulls: number
+    }
+  }
+  diagnosis: Diagnosis | null
+  recovery?: Recovery | null
+}
+
+export const taskNames: Record<string, string> = {
+  extract_transactions: 'Vérification de la source',
+  bronze_ingest: 'Ingestion des transactions',
+  predict_silver_failure: 'Prévision du risque Silver',
+  silver_clean: 'Nettoyage Silver',
+  quality_check_transactions: 'Contrôles qualité',
+  continue_to_gold: 'Autorisation de passage à Gold',
+  gold_daily_account_summary: 'Agrégats des comptes',
+  gold_daily_merchant_summary: 'Agrégats des marchands',
+  gold_reconciliation_check: 'Réconciliation Gold',
+  lineage_update: 'Mise à jour du lignage',
+  report_export: 'Export des rapports',
+  check_recovery_allowed: 'Contrôle de clôture',
+  prepare_recovery: 'Contrôle avant reprise',
+  validate_schema_repair: 'Validation du correctif R1',
+  notify_completion: 'Fin de la clôture',
+  silver_schema_demo: 'Contrôle du schéma Silver',
+}
+
+export const scenarioNames = {
+  nominal: 'Validation · cas normal',
+  missing_amount: 'Validation · colonne renommée',
+  full_gold: 'Validation · clôture jusqu’à Gold',
+  schema_recovery: 'Correctif R1 approuvé',
+}
+
+export const recoveryLabels: Record<Recovery['status'], string> = {
+  approved: 'Approuvée · en attente d’envoi',
+  submitted: 'Envoyée à Airflow',
+  prepared: 'Sauvegarde vérifiée · traitement en cours',
+  completed: 'Reprise terminée',
+  refused: 'Reprise refusée · R7',
+  failed: 'Échec de la reprise',
+}
+
+export const date = new Intl.DateTimeFormat('fr-FR', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Casablanca',
+})
+export const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
+export const amount = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const number = new Intl.NumberFormat('fr-FR')
+
+export function executionKey(row: Execution) {
+  return JSON.stringify([row.dag_id, row.run_id, row.task_id])
+}
+
+export function executionsHref(
+  { source, status, row, query }: { source?: Source; status?: StatusFilter; row?: Execution; query?: string } = {},
+) {
+  const params = new URLSearchParams()
+  const selectedSource = source ?? row?.source
+  if (selectedSource) params.set('source', selectedSource)
+  if (status) params.set('status', status)
+  if (row) params.set('execution', executionKey(row))
+  if (query) params.set('q', query)
+  return params.size ? `#airflow?${params}` : '#airflow'
+}
+
+export function recordedAt(row: Execution) {
+  return row.result?.collected_at ?? row.prediction?.scored_at
+}
+
+export function approvalCandidates(rows: Execution[]) {
+  const seen = new Set<string>()
+  return rows.filter(row => {
+    const validation = row.result?.sandbox_validation
+    if (row.source !== 'sandbox' || !validation || row.result?.status !== 'success' || row.recovery) return false
+    const key = JSON.stringify([validation.source_run_id, validation.bronze_version])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function isCompletedRecovery(row: Execution) {
+  return row.source === 'recovery' && row.task_id === 'notify_completion' && row.result?.status === 'success'
+}
+
+export function executionStatus(row: Execution) {
+  if (row.diagnosis?.id === 'R7') return { label: 'Reprise refusée', tone: 'rose' }
+  if (row.result?.status === 'failed') return { label: 'Échec', tone: 'rose' }
+  if (isCompletedRecovery(row)) return { label: 'Reprise terminée', tone: 'mint' }
+  if (row.result?.sandbox_validation) return { label: 'Correctif validé', tone: 'mint' }
+  if (row.result?.status === 'success') return { label: row.task_id === 'prepare_recovery' ? 'Sauvegarde vérifiée' : 'Réussite', tone: 'mint' }
+  return { label: 'Résultat à collecter', tone: 'neutral' }
+}
+
+export const decisionLabel = (alert: boolean | null) =>
+  alert === null ? 'Décision indisponible' : alert ? 'Alerte émise' : 'Aucune alerte'
+
+export function airflowUrl(path: string, logUrl?: string | null) {
+  return new URL(path, logUrl ?? 'http://localhost:8080').href
+}
