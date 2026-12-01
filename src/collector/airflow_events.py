@@ -17,7 +17,8 @@ INCIDENTS_DIR = Path(__file__).resolve().parents[2] / "data" / "incidents"
 log = logging.getLogger(__name__)
 
 
-def collect_task_result(context: dict, status: str, output_dir: Path | None = None) -> Path:
+def collect_task_result(context: dict, status: str, output_dir: Path | None = None, *,
+                        sandbox_validation: dict | None = None) -> Path:
     """Archive le résultat final d'une tâche, avec ses identifiants de corrélation."""
     task = context["task_instance"]
     start, end = task.start_date, task.end_date
@@ -52,6 +53,8 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
     }
     if scenario := validation_case(context):
         event["validation_scenario"] = scenario
+    if sandbox_validation is not None:
+        event["sandbox_validation"] = sandbox_validation
     directory = INCIDENTS_DIR if output_dir is None else output_dir
     destination = write_run_record(event, directory)
     log.info("Résultat Airflow %s/%s/%s (%s) enregistré dans %s",
@@ -61,10 +64,8 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
 
 def write_run_record(event: dict, directory: Path) -> Path:
     """Écrit atomiquement un JSON nommé à partir des identifiants Airflow."""
-    key = json.dumps([event[key] for key in ("dag_id", "run_id", "task_id")]).encode("utf-8")
-    digest = hashlib.sha256(key).hexdigest()
+    destination = run_record_path(directory, event["dag_id"], event["run_id"], event["task_id"])
     directory.mkdir(parents=True, exist_ok=True)
-    destination = directory / f"{digest}.json"
     temporary = None
     try:
         with NamedTemporaryFile(dir=directory, suffix=".tmp", delete=False, mode="w",
@@ -77,6 +78,11 @@ def write_run_record(event: dict, directory: Path) -> Path:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     return destination
+
+
+def run_record_path(directory: Path, dag_id: str, run_id: str, task_id: str) -> Path:
+    key = json.dumps([dag_id, run_id, task_id]).encode("utf-8")
+    return directory / f"{hashlib.sha256(key).hexdigest()}.json"
 
 
 def collect_success(context: dict) -> None:

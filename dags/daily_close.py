@@ -33,7 +33,6 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 from src.collector.airflow_events import collect_failure, collect_success
-from src.pipeline.silver.schema import SILVER_COLUMNS, validate_silver_schema
 from src.pipeline.validation import (
     VALIDATION_CASES, pipeline_delta, prepare_source, report_directory,
     transaction_source, transaction_table, validation_case,
@@ -97,27 +96,13 @@ def bronze_ingest(**context) -> dict:
 
 def silver_clean(**context) -> dict:
     """Nettoyage Bronze -> Silver."""
-    from pyspark.sql import functions as F
+    from src.pipeline.silver.transform import clean_transactions
     from src.pipeline.spark_session import get_spark
 
     spark = get_spark("DAG-Silver")
     try:
         df = spark.read.format("delta").load(str(transaction_table(context, "bronze")))
-        case_sensitive = spark.conf.get("spark.sql.caseSensitive") == "true"
-        validate_silver_schema(df.columns, case_sensitive=case_sensitive)
-        for column, spark_type in SILVER_COLUMNS.items():
-            df = df.withColumn(column, F.col(column).cast(spark_type))
-        df = df.filter(
-            F.col("transaction_id").isNotNull()
-            & F.col("amount").isNotNull()
-            & F.col("timestamp").isNotNull()
-            & (F.abs(F.col("amount")) <= 10_000)
-        )
-        df = (
-            df
-            .withColumn("_ingested_at", F.current_timestamp())
-            .withColumn("_source", F.lit("transactions.csv"))
-        )
+        df = clean_transactions(df)
         count = df.count()
         (
             df.write
@@ -139,31 +124,17 @@ def silver_clean(**context) -> dict:
 
 def quality_check_transactions(**context) -> dict:
     """Contrôles qualité : unicité, nulls, montants."""
-    from pyspark.sql import functions as F
+    from src.pipeline.silver.transform import check_transaction_quality
     from src.pipeline.spark_session import get_spark
 
     spark = get_spark("DAG-Quality")
-    df = spark.read.format("delta").load(str(transaction_table(context, "silver")))
-
-    total = df.count()
-
-    # Contrôle 1 : unicité de transaction_id
-    duplicates = df.groupBy("transaction_id").count().filter(F.col("count") > 1).count()
-    if duplicates > 0:
-        raise ValueError(f"Doublons détectés : {duplicates} transaction_id dupliqués")
-
-    # Contrôle 2 : nulls sur colonnes critiques
-    nulls = df.filter(
-        F.col("transaction_id").isNull()
-        | F.col("amount").isNull()
-        | F.col("timestamp").isNull()
-    ).count()
-    if nulls > 0:
-        raise ValueError(f"Nulls détectés : {nulls} lignes avec nulls critiques")
-
-    log.info("Qualité OK : %d lignes, 0 doublon, 0 null", total)
-    spark.stop()
-    return {"total": total, "duplicates": duplicates, "nulls": nulls}
+    try:
+        df = spark.read.format("delta").load(str(transaction_table(context, "silver")))
+        quality = check_transaction_quality(df)
+    finally:
+        spark.stop()
+    log.info("Qualité OK : %d lignes, 0 doublon, 0 null", quality["total"])
+    return quality
 
 
 def continue_to_gold(**context) -> bool:

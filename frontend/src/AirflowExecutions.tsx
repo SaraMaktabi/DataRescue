@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-type Source = 'demo' | 'pipeline'
+type Source = 'demo' | 'pipeline' | 'sandbox'
 type Diagnosis = {
   label: string
   probable_cause: string
@@ -38,11 +38,21 @@ type Execution = {
     status: 'success' | 'failed'
     log_url: string | null
     error: { message: string } | null
+    sandbox_validation: null | {
+      source_run_id: string
+      source_column: string
+      target_column: string
+      bronze_version: number
+      input_rows: number
+      validated_rows: number
+      duplicates: number
+      critical_nulls: number
+    }
   }
   diagnosis: Diagnosis | null
 }
 
-const sourceNames = { demo: 'Démonstration', pipeline: 'Clôture bancaire' }
+const sourceNames = { demo: 'Démonstration', pipeline: 'Clôture bancaire', sandbox: 'Bac à sable' }
 const scenarioNames = {
   nominal: 'Validation · cas normal',
   missing_amount: 'Validation · colonne renommée',
@@ -55,7 +65,7 @@ const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximum
 const amount = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const pageSize = 12
 
-function IncidentDiagnosis({ diagnosis }: { diagnosis: Diagnosis }) {
+function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diagnosis }) {
   return <details className="airflow-diagnosis">
     <summary>{diagnosis.id} · {diagnosis.label}</summary>
     <p>{diagnosis.probable_cause}</p>
@@ -75,6 +85,9 @@ function IncidentDiagnosis({ diagnosis }: { diagnosis: Diagnosis }) {
       <dt>{diagnosis.id === 'R1' ? 'Correction proposée' : 'Action proposée'}</dt><dd>{diagnosis.proposed_action}</dd>
       <dt>Validation</dt><dd>{diagnosis.validation}</dd>
     </dl>
+    {diagnosis.id === 'R1' && row.source === 'pipeline' && row.validation_scenario === 'missing_amount' && row.result?.log_url &&
+      <p><a href={new URL('/dags/datarescue_schema_repair_sandbox/grid', row.result.log_url).href}
+        target="_blank" rel="noreferrer">Ouvrir le bac à sable dans Airflow</a></p>}
   </details>
 }
 
@@ -126,12 +139,13 @@ export default function AirflowExecutions() {
       <div className="filters">
         <label>Source<select value={source} onChange={event => {
           const value = event.target.value
-          setSource(value === 'demo' || value === 'pipeline' ? value : 'all')
+          setSource(value === 'demo' || value === 'pipeline' || value === 'sandbox' ? value : 'all')
           setPage(0)
         }}>
           <option value="all">Toutes les sources</option>
           <option value="demo">Démonstration</option>
           <option value="pipeline">Clôture bancaire</option>
+          <option value="sandbox">Bac à sable</option>
         </select></label>
       </div>
       {loading && <p role="status">Chargement des exécutions…</p>}
@@ -143,6 +157,7 @@ export default function AirflowExecutions() {
             <thead><tr><th>Exécution</th><th>Prévision avant la tâche</th><th>Résultat Airflow</th><th>Logs</th></tr></thead>
             <tbody>{visible.slice(first, first + pageSize).map(row => {
               const { prediction, result } = row
+              const sandbox = result?.sandbox_validation
               const recordedAt = prediction?.scored_at ?? result?.collected_at
               return <tr key={JSON.stringify([row.dag_id, row.run_id, row.task_id])}>
                 <td>
@@ -154,16 +169,28 @@ export default function AirflowExecutions() {
                 <td>{prediction?.status === 'scored' && prediction.failure_score !== null ? <>
                   <strong className="tabular">{score.format(prediction.failure_score)}</strong>
                   <small>{prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}{prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</small>
-                </> : <span>{row.task_id === 'check_recovery_allowed' ? 'Contrôle après Gold' :
+                </> : <span>{row.source === 'sandbox' ? 'Test de correction' :
+                  row.task_id === 'check_recovery_allowed' ? 'Contrôle après Gold' :
                   prediction ? 'Score indisponible' : 'Aucune prévision enregistrée'}</span>}</td>
                 <td>{result ? <>
                   <span className={`badge ${result.status === 'success' ? 'mint' : 'rose'}`}>
-                    {row.diagnosis?.id === 'R7' ? 'Reprise refusée' : result.status === 'success' ? 'Réussite' : 'Échec'}
+                    {row.diagnosis?.id === 'R7' ? 'Reprise refusée' : sandbox ? 'Correction validée en bac à sable' :
+                      result.status === 'success' ? 'Réussite' : 'Échec'}
                   </span>
                   {result.status === 'success' && prediction?.alert === true && <small>Fausse alerte</small>}
                   {result.status === 'failed' && prediction?.alert === false && <small>Panne manquée</small>}
                   {result.error && <small>{result.error.message}</small>}
-                  {row.diagnosis && <IncidentDiagnosis diagnosis={row.diagnosis} />}
+                  {row.diagnosis && <IncidentDiagnosis row={row} diagnosis={row.diagnosis} />}
+                  {sandbox && <details className="airflow-diagnosis">
+                    <summary>Résultat des contrôles Silver</summary>
+                    <dl>
+                      <dt>Incident d’origine</dt><dd><code>{sandbox.source_run_id}</code></dd>
+                      <dt>Renommage testé</dt><dd><code>{sandbox.source_column} → {sandbox.target_column}</code></dd>
+                      <dt>Version Delta Bronze</dt><dd>{sandbox.bronze_version}</dd>
+                      <dt>Lignes Silver validées</dt><dd>{sandbox.validated_rows} sur {sandbox.input_rows}</dd>
+                      <dt>Contrôles qualité</dt><dd>{sandbox.duplicates} doublon · {sandbox.critical_nulls} valeur critique manquante</dd>
+                    </dl>
+                  </details>}
                 </> : 'Résultat en attente'}</td>
                 <td>{result?.log_url ? <a href={result.log_url} target="_blank" rel="noreferrer" aria-label={`Voir les logs Airflow de ${row.run_id} dans un nouvel onglet`}>Voir les logs</a> : '—'}</td>
               </tr>

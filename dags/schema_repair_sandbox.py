@@ -1,0 +1,45 @@
+"""Teste le correctif R1 dans un espace Delta séparé."""
+
+from datetime import datetime, timezone
+
+from airflow import DAG
+from airflow.models.param import Param
+from airflow.operators.python import PythonOperator
+
+from src.collector.airflow_events import INCIDENTS_DIR, collect_failure, collect_task_result
+from src.pipeline.silver.sandbox import repair_evidence, validate_schema_repair
+
+TASK_ID = "validate_schema_repair"
+
+
+def validate_amount_mapping(params, run_id) -> dict:
+    source_run_id = params["source_run_id"]
+    diagnosis = repair_evidence(INCIDENTS_DIR, source_run_id, params["confirm_mapping"])
+    return validate_schema_repair(source_run_id, run_id, diagnosis).model_dump(mode="json")
+
+
+def collect_validation(context: dict) -> None:
+    validation = context["task_instance"].xcom_pull(task_ids=TASK_ID)
+    collect_task_result(context, "success", sandbox_validation=validation)
+
+
+with DAG(
+    dag_id="datarescue_schema_repair_sandbox",
+    description="Valide en bac à sable la correction R1 du schéma Silver",
+    start_date=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    schedule=None,
+    catchup=False,
+    max_active_runs=1,
+    tags=["datarescue", "sandbox"],
+    params={
+        "source_run_id": Param("", type="string", maxLength=250, title="Identifiant du run Silver en échec"),
+        "confirm_mapping": Param(False, type="boolean", title="Confirmer amount_renamed vers amount"),
+    },
+) as dag:
+    PythonOperator(
+        task_id=TASK_ID,
+        python_callable=validate_amount_mapping,
+        retries=0,
+        on_success_callback=collect_validation,
+        on_failure_callback=collect_failure,
+    )

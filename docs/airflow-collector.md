@@ -172,3 +172,27 @@ démo simule 100 de débits et 75 de crédits. Airflow bloque
 
 La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
 La transmission à un canal externe et la reprise ciblée restent à implémenter.
+
+### Valider le correctif R1 en bac à sable
+
+1. Dans Prevyn, filtre **Clôture bancaire**. Ouvre **R1 · Schéma** sur une ligne
+   `silver_clean` en échec du scénario **Validation · colonne renommée**. Copie
+   l’identifiant d’exécution affiché sous la tâche.
+2. Ouvre `datarescue_schema_repair_sandbox` dans Airflow depuis le lien du
+   diagnostic. Active le DAG, puis déclenche-le avec cette configuration en
+   remplaçant la valeur de `source_run_id` par l’identifiant copié.
+
+   ```json
+   {"source_run_id": "validation-missing_amount-…", "confirm_mapping": true}
+   ```
+
+3. Dans Prevyn, clique sur **Actualiser** et filtre **Bac à sable**. La ligne
+   `validate_schema_repair` affiche le résultat du test et le lien des logs.
+   Ouvre **Résultat des contrôles Silver** pour voir le renommage et le nombre de lignes.
+
+Le test lit une version précise de la table Bronze isolée de l’incident, applique
+`amount_renamed` → `amount` et exécute les mêmes transformations et contrôles
+Silver que la clôture. Le résultat Delta est écrit sous
+`data/scenarios/airflow_schema_repair/<dossier-du-run>/silver`. Le run initial
+reste disponible avec son échec et ses données d’origine. Cette validation prépare
+la reprise ciblée, qui constitue une étape séparée.

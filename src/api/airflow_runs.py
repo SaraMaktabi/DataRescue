@@ -7,6 +7,7 @@ from typing import Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, HttpUrl, ValidationError
 
+from src.pipeline.silver.sandbox import SandboxValidation
 from src.rules.reconciliation import diagnose_reconciliation
 from src.rules.schema_diagnosis import diagnose_schema
 
@@ -15,6 +16,7 @@ SOURCES = {
     "datarescue_collector_demo": "demo",
     "datarescue_reconciliation_demo": "demo",
     "datarescue_daily_close": "pipeline",
+    "datarescue_schema_repair_sandbox": "sandbox",
 }
 
 
@@ -48,6 +50,7 @@ class Result(RunKey):
     status: Literal["success", "failed"]
     log_url: HttpUrl | None = None
     error: ExecutionError | None = None
+    sandbox_validation: SandboxValidation | None = None
 
 
 Record = TypeVar("Record", bound=RunKey)
