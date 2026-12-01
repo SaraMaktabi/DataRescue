@@ -7,7 +7,8 @@ from typing import Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, HttpUrl, ValidationError
 
-from src.pipeline.silver.sandbox import SandboxValidation
+from src.pipeline.recovery import COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval
+from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SandboxValidation
 from src.rules.reconciliation import diagnose_reconciliation
 from src.rules.schema_diagnosis import diagnose_schema
 
@@ -16,7 +17,8 @@ SOURCES = {
     "datarescue_collector_demo": "demo",
     "datarescue_reconciliation_demo": "demo",
     "datarescue_daily_close": "pipeline",
-    "datarescue_schema_repair_sandbox": "sandbox",
+    SANDBOX_DAG_ID: "sandbox",
+    RECOVERY_DAG_ID: "recovery",
 }
 
 
@@ -24,7 +26,7 @@ class RunKey(BaseModel):
     dag_id: str
     run_id: str
     task_id: str
-    validation_scenario: Literal["nominal", "missing_amount", "full_gold"] | None = None
+    validation_scenario: Literal["nominal", "missing_amount", "full_gold", "schema_recovery"] | None = None
 
     def key(self) -> tuple[str, str, str]:
         return self.dag_id, self.run_id, self.task_id
@@ -105,3 +107,41 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
     runs.sort(key=lambda pair: (pair[0], pair[1]["run_id"], pair[1]["dag_id"], pair[1]["task_id"]),
               reverse=True)
     return [run for _, run in runs]
+
+
+def attach_recovery_status(rows: list[dict], approvals: dict[str, RecoveryApproval]) -> None:
+    recovery_tasks: dict[str, list[dict]] = {}
+    for row in rows:
+        if row["dag_id"] == RECOVERY_DAG_ID and row["result"]:
+            recovery_tasks.setdefault(row["run_id"], []).append(row)
+
+    status_by_source = {}
+    for approval in approvals.values():
+        tasks = recovery_tasks.get(approval.run_id, [])
+        failures = [task for task in tasks if task["result"]["status"] == "failed"]
+        succeeded = {task["task_id"] for task in tasks if task["result"]["status"] == "success"}
+        if any((task["diagnosis"] or {}).get("id") == "R7" for task in failures):
+            status = "refused"
+        elif failures:
+            status = "failed"
+        elif COMPLETION_TASK in succeeded:
+            status = "completed"
+        elif PREPARE_TASK in succeeded:
+            status = "prepared"
+        else:
+            status = "submitted" if approval.submitted_at else "approved"
+        key = approval.sandbox.source_run_id, approval.sandbox.bronze_version
+        status_by_source[key] = {
+            "run_id": approval.run_id,
+            "sandbox_run_id": approval.sandbox_run_id,
+            "approved_by": approval.approved_by,
+            "approved_at": approval.approved_at.isoformat(),
+            "status": status,
+            "backup_created": PREPARE_TASK in succeeded,
+        }
+
+    for row in rows:
+        result = row["result"]
+        sandbox = result["sandbox_validation"] if row["dag_id"] == SANDBOX_DAG_ID and result else None
+        if sandbox:
+            row["recovery"] = status_by_source.get((sandbox["source_run_id"], sandbox["bronze_version"]))

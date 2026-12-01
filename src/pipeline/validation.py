@@ -10,20 +10,24 @@ from src.pipeline.paths import data_delta, data_raw, data_reports
 VALIDATION_CASES = ("nominal", "missing_amount", "full_gold")
 VALIDATION_ROWS = 1000
 VALIDATION_DIR = Path(__file__).resolve().parents[2] / "data" / "scenarios" / "airflow_validation"
+RECOVERY_SCENARIO = "schema_recovery"
+RECOVERY_DIR = VALIDATION_DIR.with_name("airflow_recovery")
 
 
 def validation_case(context: dict) -> str | None:
     value = context.get("params", {}).get("validation_scenario", "off")
-    if value not in ("off", *VALIDATION_CASES):
+    if value not in ("off", *VALIDATION_CASES, RECOVERY_SCENARIO):
         raise ValueError("Scénario de validation Airflow inconnu.")
     return None if value == "off" else value
 
 
 def validation_root(context: dict) -> Path | None:
-    if not validation_case(context):
+    case = validation_case(context)
+    if not case:
         return None
     run_id = context["run_id"]
-    return VALIDATION_DIR / hashlib.sha256(run_id.encode("utf-8")).hexdigest()
+    directory = RECOVERY_DIR if case == RECOVERY_SCENARIO else VALIDATION_DIR
+    return directory / hashlib.sha256(run_id.encode("utf-8")).hexdigest()
 
 
 def transaction_source(context: dict) -> Path:

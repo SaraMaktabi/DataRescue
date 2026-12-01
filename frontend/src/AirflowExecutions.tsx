@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 
-type Source = 'demo' | 'pipeline' | 'sandbox'
+type Source = 'demo' | 'pipeline' | 'sandbox' | 'recovery'
+type Recovery = {
+  run_id: string
+  sandbox_run_id: string
+  approved_by: string
+  approved_at: string
+  status: 'approved' | 'submitted' | 'prepared' | 'completed' | 'refused' | 'failed'
+  backup_created: boolean
+}
 type Diagnosis = {
   label: string
   probable_cause: string
@@ -25,7 +34,7 @@ type Execution = {
   run_id: string
   task_id: string
   source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | null
+  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'schema_recovery' | null
   prediction: null | {
     scored_at: string
     status: 'scored' | 'unavailable'
@@ -50,13 +59,25 @@ type Execution = {
     }
   }
   diagnosis: Diagnosis | null
+  recovery?: Recovery | null
 }
 
-const sourceNames = { demo: 'Démonstration', pipeline: 'Clôture bancaire', sandbox: 'Bac à sable' }
+const sourceNames = {
+  demo: 'Démonstration', pipeline: 'Clôture bancaire', sandbox: 'Bac à sable', recovery: 'Reprise ciblée',
+}
 const scenarioNames = {
   nominal: 'Validation · cas normal',
   missing_amount: 'Validation · colonne renommée',
   full_gold: 'Validation · clôture jusqu’à Gold',
+  schema_recovery: 'Correctif R1 approuvé',
+}
+const recoveryLabels: Record<Recovery['status'], string> = {
+  approved: 'Approuvée · en attente d’envoi',
+  submitted: 'Envoyée à Airflow',
+  prepared: 'Sauvegarde vérifiée · traitement en cours',
+  completed: 'Reprise terminée',
+  refused: 'Reprise refusée · R7',
+  failed: 'Échec de la reprise',
 }
 const date = new Intl.DateTimeFormat('fr-FR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Casablanca',
@@ -89,6 +110,57 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
       <p><a href={new URL('/dags/datarescue_schema_repair_sandbox/grid', row.result.log_url).href}
         target="_blank" rel="noreferrer">Ouvrir le bac à sable dans Airflow</a></p>}
   </details>
+}
+
+function RecoveryApproval({ row, onChange }: { row: Execution; onChange: () => void }) {
+  const [name, setName] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const recovery = row.recovery
+  const canSubmit = !recovery || (recovery.sandbox_run_id === row.run_id && recovery.status === 'approved')
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch('/api/airflow/recoveries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sandbox_run_id: row.run_id, approved_by: recovery?.approved_by ?? name, confirmed: true }),
+      })
+      if (!response.ok) {
+        const body: { detail?: string } = await response.json()
+        throw new Error(typeof body.detail === 'string' ? body.detail : 'La demande de reprise a échoué.')
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'La demande de reprise a échoué.')
+    } finally {
+      onChange()
+      setPending(false)
+    }
+  }
+
+  const logUrl = row.result?.log_url
+  const airflowUrl = recovery && logUrl
+    ? new URL('/dags/datarescue_schema_recovery/grid?dag_run_id=' + encodeURIComponent(recovery.run_id), logUrl).href
+    : null
+  return <div className="airflow-recovery">
+    {recovery && <>
+      <strong>{recoveryLabels[recovery.status]}</strong>
+      <small>Approuvée par {recovery.approved_by} · {date.format(new Date(recovery.approved_at))}</small>
+      {recovery.backup_created && <small>Copie Delta de Bronze vérifiée</small>}
+      {airflowUrl && recovery.status !== 'approved' && <a href={airflowUrl} target="_blank" rel="noreferrer">Suivre la reprise dans Airflow</a>}
+    </>}
+    {canSubmit && <form onSubmit={submit}>
+      {!recovery && <label>Nom de la personne qui approuve
+        <input value={name} onChange={event => setName(event.target.value)} maxLength={100} required />
+      </label>}
+      <button className="airflow-refresh" disabled={pending || (!recovery && !name.trim())}>
+        {pending ? 'Envoi en cours…' : recovery ? 'Réessayer l’envoi vers Airflow' : 'Approuver et relancer Silver'}
+      </button>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+  </div>
 }
 
 export default function AirflowExecutions() {
@@ -138,14 +210,14 @@ export default function AirflowExecutions() {
       <p className="muted-text">L’heure affichée est celle du Maroc.</p>
       <div className="filters">
         <label>Source<select value={source} onChange={event => {
-          const value = event.target.value
-          setSource(value === 'demo' || value === 'pipeline' || value === 'sandbox' ? value : 'all')
+          setSource(event.target.value as Source | 'all')
           setPage(0)
         }}>
           <option value="all">Toutes les sources</option>
           <option value="demo">Démonstration</option>
           <option value="pipeline">Clôture bancaire</option>
           <option value="sandbox">Bac à sable</option>
+          <option value="recovery">Reprise ciblée</option>
         </select></label>
       </div>
       {loading && <p role="status">Chargement des exécutions…</p>}
@@ -170,11 +242,14 @@ export default function AirflowExecutions() {
                   <strong className="tabular">{score.format(prediction.failure_score)}</strong>
                   <small>{prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}{prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</small>
                 </> : <span>{row.source === 'sandbox' ? 'Test de correction' :
+                  row.task_id === 'prepare_recovery' ? 'Contrôle avant relance' :
                   row.task_id === 'check_recovery_allowed' ? 'Contrôle après Gold' :
+                  row.source === 'recovery' ? 'Reprise ciblée' :
                   prediction ? 'Score indisponible' : 'Aucune prévision enregistrée'}</span>}</td>
                 <td>{result ? <>
                   <span className={`badge ${result.status === 'success' ? 'mint' : 'rose'}`}>
                     {row.diagnosis?.id === 'R7' ? 'Reprise refusée' : sandbox ? 'Correction validée en bac à sable' :
+                      row.task_id === 'prepare_recovery' && result.status === 'success' ? 'Sauvegarde vérifiée' :
                       result.status === 'success' ? 'Réussite' : 'Échec'}
                   </span>
                   {result.status === 'success' && prediction?.alert === true && <small>Fausse alerte</small>}
@@ -190,6 +265,7 @@ export default function AirflowExecutions() {
                       <dt>Lignes Silver validées</dt><dd>{sandbox.validated_rows} sur {sandbox.input_rows}</dd>
                       <dt>Contrôles qualité</dt><dd>{sandbox.duplicates} doublon · {sandbox.critical_nulls} valeur critique manquante</dd>
                     </dl>
+                    <RecoveryApproval row={row} onChange={() => setRevision(value => value + 1)} />
                   </details>}
                 </> : 'Résultat en attente'}</td>
                 <td>{result?.log_url ? <a href={result.log_url} target="_blank" rel="noreferrer" aria-label={`Voir les logs Airflow de ${row.run_id} dans un nouvel onglet`}>Voir les logs</a> : '—'}</td>

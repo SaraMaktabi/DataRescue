@@ -13,6 +13,8 @@ from src.rules.schema_diagnosis import diagnose_schema
 
 ORIGINAL_COLUMN = "amount_renamed"
 EXPECTED_COLUMN = "amount"
+SANDBOX_DAG_ID = "datarescue_schema_repair_sandbox"
+SANDBOX_TASK_ID = "validate_schema_repair"
 SANDBOX_DIR = Path(__file__).resolve().parents[3] / "data" / "scenarios" / "airflow_schema_repair"
 
 
@@ -57,6 +59,11 @@ def repair_evidence(incidents: Path, source_run_id: str, confirm_mapping: bool) 
     return diagnosis
 
 
+def repair_source(source_run_id: str) -> Path:
+    context = {"run_id": source_run_id, "params": {"validation_scenario": "missing_amount"}}
+    return transaction_table(context, "bronze")
+
+
 def validate_schema_repair(source_run_id: str, sandbox_run_id: str, diagnosis: dict) -> SandboxValidation:
     from delta.tables import DeltaTable
     from pyspark.sql import functions as F
@@ -64,8 +71,7 @@ def validate_schema_repair(source_run_id: str, sandbox_run_id: str, diagnosis: d
     from src.pipeline.silver.transform import check_transaction_quality, clean_transactions
     from src.pipeline.spark_session import get_spark
 
-    source = transaction_table({"run_id": source_run_id, "params": {"validation_scenario": "missing_amount"}},
-                               "bronze")
+    source = repair_source(source_run_id)
     destination = SANDBOX_DIR / hashlib.sha256(sandbox_run_id.encode("utf-8")).hexdigest() / "silver"
     if not source.is_dir():
         raise ValueError("Table Bronze isolée introuvable pour ce run.")

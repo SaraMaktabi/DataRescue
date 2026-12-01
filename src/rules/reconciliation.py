@@ -29,9 +29,12 @@ class ReconciliationSummary(BaseModel):
 
 def check_recovery_allowed(ti) -> None:
     """Bloque la suite du DAG sans réessai automatique si Gold signale un écart."""
+    require_balanced(ti.xcom_pull(task_ids=RECONCILIATION_TASK))
+
+
+def require_balanced(raw: object) -> None:
     from airflow.exceptions import AirflowFailException
 
-    raw = ti.xcom_pull(task_ids=RECONCILIATION_TASK)
     try:
         summary = ReconciliationSummary.model_validate(raw)
         summary.verify_counts()

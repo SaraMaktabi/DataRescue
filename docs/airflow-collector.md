@@ -171,7 +171,6 @@ démo simule 100 de débits et 75 de crédits. Airflow bloque
 `{"simulate_mismatch":false}`, le contrôle et la notification réussissent.
 
 La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
-La transmission à un canal externe et la reprise ciblée restent à implémenter.
 
 ### Valider le correctif R1 en bac à sable
 
@@ -194,5 +193,36 @@ Le test lit une version précise de la table Bronze isolée de l’incident, app
 `amount_renamed` → `amount` et exécute les mêmes transformations et contrôles
 Silver que la clôture. Le résultat Delta est écrit sous
 `data/scenarios/airflow_schema_repair/<dossier-du-run>/silver`. Le run initial
-reste disponible avec son échec et ses données d’origine. Cette validation prépare
-la reprise ciblée, qui constitue une étape séparée.
+reste disponible avec son échec et ses données d’origine.
+
+### Approuver et suivre une reprise ciblée
+
+Active une fois le DAG `datarescue_schema_recovery` dans Airflow. Dans le `.env`
+local de Prevyn, renseigne `DATARESCUE_AIRFLOW_USER` et
+`DATARESCUE_AIRFLOW_PASSWORD` avec un compte Airflow qui peut déclencher ce DAG.
+`DATARESCUE_AIRFLOW_URL` vaut `http://localhost:8080` par défaut. Ces
+identifiants sont utilisés côté serveur.
+
+1. Dans **Exécutions Airflow → Bac à sable**, ouvre **Résultat des contrôles Silver**
+   sur une correction validée et vérifie le renommage.
+2. Saisis ton nom, puis clique sur **Approuver et relancer Silver**. Prevyn
+   journalise ce nom déclaré, la date, le résultat approuvé et l’identifiant
+   unique de la reprise pour cette version Bronze. Le nom saisi sert à l’audit
+   local de la démo.
+3. Actualise Prevyn pour suivre le statut, ou ouvre **Suivre la reprise dans
+   Airflow**. Si l’envoi échoue, **Réessayer l’envoi vers Airflow** réutilise
+   le même identifiant et l’approbation déjà enregistrée.
+
+Le DAG rejoue le contrôle de réconciliation sur la correction et la version
+Bronze déjà validées. Si R7 détecte un écart, **Reprise refusée** apparaît dans
+Prevyn et le DAG s’arrête avant Silver. Si la réconciliation passe, il crée et
+vérifie une copie Delta de Bronze, puis lance Silver, les contrôles qualité,
+Gold et les rapports. Un second contrôle R7 précède la publication des rapports
+et la clôture.
+
+Le journal d’approbation se trouve dans
+`data/scenarios/airflow_recovery/approvals.sqlite`. La copie Bronze,
+les sorties Delta et les rapports sont séparés par run sous
+`data/scenarios/airflow_recovery/<dossier-du-run>/`. La reprise prend en charge
+le scénario R1 isolé `missing_amount`, en conservant le run d’origine comme
+trace de l’incident.

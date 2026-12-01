@@ -86,6 +86,18 @@ def build_reconciliation_check(silver: DataFrame) -> DataFrame:
     )
     return recon
 
+
+def summarize_reconciliation(recon: DataFrame) -> dict:
+    mismatches = recon.filter(~F.coalesce(F.col("is_reconciled"), F.lit(False)))
+    days = recon.count()
+    non_reconciled = mismatches.count()
+    examples = []
+    if non_reconciled:
+        sample = mismatches.orderBy("date").select("date", "total_debits", "total_credits", "difference").limit(10)
+        examples = [{**row.asDict(), "date": row.date.isoformat()} for row in sample.collect()]
+    return {"days": days, "non_reconciled": non_reconciled, "examples": examples}
+
+
 def build_daily_merchant_summary(silver: DataFrame) -> DataFrame:
     """
     Agrégats par marchand et par jour.

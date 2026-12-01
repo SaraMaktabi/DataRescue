@@ -7,9 +7,7 @@ from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
 
 from src.collector.airflow_events import INCIDENTS_DIR, collect_failure, collect_task_result
-from src.pipeline.silver.sandbox import repair_evidence, validate_schema_repair
-
-TASK_ID = "validate_schema_repair"
+from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, repair_evidence, validate_schema_repair
 
 
 def validate_amount_mapping(params, run_id) -> dict:
@@ -19,12 +17,12 @@ def validate_amount_mapping(params, run_id) -> dict:
 
 
 def collect_validation(context: dict) -> None:
-    validation = context["task_instance"].xcom_pull(task_ids=TASK_ID)
+    validation = context["task_instance"].xcom_pull(task_ids=SANDBOX_TASK_ID)
     collect_task_result(context, "success", sandbox_validation=validation)
 
 
 with DAG(
-    dag_id="datarescue_schema_repair_sandbox",
+    dag_id=SANDBOX_DAG_ID,
     description="Valide en bac à sable la correction R1 du schéma Silver",
     start_date=datetime(2024, 1, 1, tzinfo=timezone.utc),
     schedule=None,
@@ -37,7 +35,7 @@ with DAG(
     },
 ) as dag:
     PythonOperator(
-        task_id=TASK_ID,
+        task_id=SANDBOX_TASK_ID,
         python_callable=validate_amount_mapping,
         retries=0,
         on_success_callback=collect_validation,

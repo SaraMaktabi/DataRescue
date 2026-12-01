@@ -123,6 +123,10 @@ button.metric:hover { border-color: var(--tone); }
 .airflow-diagnosis p, .airflow-diagnosis dl { margin: 8px 0 0; }
 .airflow-diagnosis dt { margin-top: 6px; font-weight: 700; }
 .airflow-diagnosis dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.airflow-recovery { margin-top: 12px; }
+.airflow-recovery form, .airflow-recovery label { display: grid; gap: 6px; }
+.airflow-recovery input { max-width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; }
+.airflow-recovery button { justify-self: start; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; }
 th, td { padding: 8px 6px; border-bottom: 1px solid #eee5e5; }
 th { color: var(--dim); font-weight: 600; }

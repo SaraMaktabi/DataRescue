@@ -12,10 +12,15 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from src.api.airflow_runs import list_runs
+from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
+from src.api.airflow_runs import attach_recovery_status, list_runs
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
+from src.pipeline.recovery import (
+    APPROVALS_DB, approve_recovery, list_recovery_approvals, mark_recovery_submitted, read_sandbox_validation,
+)
+from src.pipeline.silver.sandbox import repair_evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
@@ -104,6 +109,11 @@ def read_experiment() -> tuple[dict, list[dict]]:
 
 class RepairConfirmation(BaseModel):
     confirmed: Literal[True]
+
+
+class RecoveryConfirmation(RepairConfirmation):
+    sandbox_run_id: str = Field(min_length=1, max_length=250)
+    approved_by: str = Field(min_length=1, max_length=100)
 
 
 @app.post("/api/diagnostics/{run_id}/analysis")
@@ -233,7 +243,30 @@ def dashboard() -> dict:
 
 @app.get("/api/airflow/executions")
 def airflow_executions() -> dict:
-    return {"executions": list_runs(ROOT / "data" / "airflow_predictions", ROOT / "data" / "incidents")}
+    rows = list_runs(ROOT / "data" / "airflow_predictions", ROOT / "data" / "incidents")
+    attach_recovery_status(rows, list_recovery_approvals(APPROVALS_DB))
+    return {"executions": rows}
+
+
+@app.post("/api/airflow/recoveries", status_code=202)
+def create_recovery(confirmation: RecoveryConfirmation) -> dict:
+    approved_by = confirmation.approved_by.strip()
+    if not approved_by:
+        raise HTTPException(422, "Indique le nom de la personne qui approuve la reprise.")
+    incidents = ROOT / "data" / "incidents"
+    try:
+        sandbox = read_sandbox_validation(incidents, confirmation.sandbox_run_id)
+        repair_evidence(incidents, sandbox.source_run_id, True)
+        approval = approve_recovery(APPROVALS_DB, confirmation.sandbox_run_id, sandbox, approved_by)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not approval.submitted_at:
+        try:
+            submit_recovery(ROOT, approval.run_id)
+        except AirflowUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        mark_recovery_submitted(APPROVALS_DB, approval.run_id)
+    return {"run_id": approval.run_id}
 
 
 app.mount("/", StaticFiles(directory=ROOT / "frontend" / "dist", html=True, check_dir=False))
