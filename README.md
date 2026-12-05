@@ -26,6 +26,10 @@ depuis Prevyn. Pour R1, ouvre le diagnostic, confirme le renommage dans le
 bac à sable et approuve la reprise une fois le correctif validé. Le suivi
 affiche la décision R7 et le statut de la reprise.
 
+Dans **Dossiers d’incident**, retrouve les preuves du diagnostic, la correction
+avant/après, l’approbation et la chronologie de la reprise. Le dossier peut
+être exporté en JSON.
+
 Pour tester R1 sur des données reçues, importe
 [`transactions-r1-equilibrees.csv`](docs/examples/transactions-r1-equilibrees.csv)
 dans **Clôturer un fichier reçu**. Silver signale l’absence de `amount`. Dans

@@ -51,6 +51,9 @@ export type Execution = {
   }
   result: null | {
     collected_at: string
+    started_at?: string | null
+    ended_at?: string | null
+    source_run_id?: string | null
     status: 'success' | 'failed'
     log_url: string | null
     error: { message: string } | null
@@ -120,6 +123,14 @@ export function executionKey(row: Execution) {
 
 export function operationHref(kind: RunKind, runId: string) {
   return `#atelier-cloture?${new URLSearchParams({ kind, run: runId })}`
+}
+
+export function incidentHref(row: Execution) {
+  return `#incidents?${new URLSearchParams({ incident: executionKey(row) })}`
+}
+
+export function sandboxOrigin(row: Execution) {
+  return row.result?.sandbox_validation?.source_run_id ?? row.result?.source_run_id
 }
 
 export function operationKind(source: Source): RunKind | null {

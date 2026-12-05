@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
 import {
-  airflowPost, amount, executionsHref, operationHref, operationKind, scenarioNames, taskNames,
+  airflowPost, amount, executionsHref, incidentHref, operationHref, operationKind, sandboxOrigin, scenarioNames, taskNames,
   type Execution, type RunKind,
 } from './airflow'
 import './closing-studio.css'
@@ -201,6 +201,11 @@ function RunView({ kind, runId, rows, onRefresh }: {
   const failure = runRows.find(row => row.result?.status === 'failed' && row.result.error && !row.diagnosis)
   const prediction = runRows.find(row => row.prediction)?.prediction
   const origin = run?.source_run_id
+  const linkedSandbox = kind === 'recovery' ? rows.find(row =>
+    row.source === 'sandbox' && row.recovery?.run_id === runId && row.recovery?.sandbox_run_id === row.run_id) : undefined
+  const sourceRun = origin ?? (linkedSandbox && sandboxOrigin(linkedSandbox))
+  const incident = schema ?? (sourceRun && rows.find(row =>
+    row.source === 'pipeline' && row.run_id === sourceRun && row.diagnosis?.id === 'R1')) ?? mismatch
   const order = kind === 'recovery' ? recoveryOrder : taskOrder
   const tasks = run?.tasks.slice().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) ?? []
   const settled = tasks.filter(task => task.state &&
@@ -212,6 +217,7 @@ function RunView({ kind, runId, rows, onRefresh }: {
   return <>
     <div className="studio-toolbar">
       <a className="text-link studio-back" href="#atelier-cloture">← Choisir un scénario</a>
+      {incident && <a className="text-link" href={incidentHref(incident)}>Voir le dossier d’incident →</a>}
       <button type="button" className="button button-secondary" onClick={() => setRefreshKey(key => key + 1)}>Actualiser le suivi</button>
     </div>
     <section className="studio-hero studio-hero-run">

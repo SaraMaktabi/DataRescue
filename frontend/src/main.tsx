@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import AirflowExecutions from './AirflowExecutions'
 import ClosingStudio from './ClosingStudio'
+import IncidentDossiers from './IncidentDossiers'
 import { type Execution, date } from './airflow'
 import { Overview, Pipeline } from './Supervision'
 import './style.css'
@@ -10,6 +11,7 @@ import './style.css'
 const pages = {
   '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suivez les prévisions, les incidents et les reprises de la clôture bancaire.' },
   '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans Prevyn.' },
+  '#incidents': { title: 'Dossiers d’incident', subtitle: 'Consultez les preuves, les correctifs et les décisions enregistrées.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
@@ -80,6 +82,8 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
         {error && <p className="notice notice-error" role="alert">{error}</p>}
         {loading && !updated && page !== '#atelier-cloture' && <p className="notice" role="status">Chargement des résultats Airflow…</p>}
         {updated && page === '#supervision' && <Overview rows={rows} />}
+        {updated && page === '#incidents' && <IncidentDossiers rows={rows}
+          selected={new URLSearchParams(route.split('?')[1]).get('incident')} />}
         {page === '#atelier-cloture' && <ClosingStudio rows={rows}
           filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
         {updated && page === '#airflow' && <AirflowExecutions key={route} rows={rows}

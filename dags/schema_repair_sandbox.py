@@ -6,7 +6,7 @@ from airflow import DAG
 from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
 
-from src.collector.airflow_events import INCIDENTS_DIR, collect_failure, collect_task_result
+from src.collector.airflow_events import INCIDENTS_DIR, collect_task_result
 from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, repair_evidence, validate_schema_repair
 
 
@@ -19,6 +19,10 @@ def validate_amount_mapping(params, run_id) -> dict:
 def collect_validation(context: dict) -> None:
     validation = context["task_instance"].xcom_pull(task_ids=SANDBOX_TASK_ID)
     collect_task_result(context, "success", sandbox_validation=validation)
+
+
+def collect_validation_failure(context: dict) -> None:
+    collect_task_result(context, "failed", source_run_id=context["params"].get("source_run_id"))
 
 
 with DAG(
@@ -40,5 +44,5 @@ with DAG(
         python_callable=validate_amount_mapping,
         retries=0,
         on_success_callback=collect_validation,
-        on_failure_callback=collect_failure,
+        on_failure_callback=collect_validation_failure,
     )

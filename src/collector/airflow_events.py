@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 
 def collect_task_result(context: dict, status: str, output_dir: Path | None = None, *,
-                        sandbox_validation: dict | None = None) -> Path:
+                        sandbox_validation: dict | None = None, source_run_id: str | None = None) -> Path:
     """Archive le résultat final d'une tâche, avec ses identifiants de corrélation."""
     task = context["task_instance"]
     start, end = task.start_date, task.end_date
@@ -55,6 +55,8 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
         event["validation_scenario"] = scenario
     if sandbox_validation is not None:
         event["sandbox_validation"] = sandbox_validation
+    if source_run_id:
+        event["source_run_id"] = source_run_id
     directory = INCIDENTS_DIR if output_dir is None else output_dir
     destination = write_run_record(event, directory)
     log.info("Résultat Airflow %s/%s/%s (%s) enregistré dans %s",

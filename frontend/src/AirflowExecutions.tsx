@@ -4,7 +4,7 @@ import {
   type Diagnosis, type Execution, type Source, type StatusFilter,
   amount, approvalCandidates, date, decisionLabel, executionKey, executionStatus, executionsHref,
   isCompletedRecovery, number, recordedAt, recoveryLabels, scenarioNames, score, sourceNames, taskNames,
-  airflowPost, operationHref, operationKind,
+  airflowPost, incidentHref, operationHref, operationKind, sandboxOrigin,
 } from './airflow'
 import SandboxLaunch from './SandboxLaunch'
 
@@ -123,8 +123,10 @@ function PredictionDetails({ row }: { row: Execution }) {
 function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execution[]; onRefresh: () => void }) {
   const [copyStatus, setCopyStatus] = useState('')
   const sandbox = row.result?.sandbox_validation
-  const origin = sandbox && rows.find(entry => entry.source === 'pipeline' && entry.run_id === sandbox.source_run_id &&
-    entry.task_id === 'silver_clean')
+  const sourceRun = sandboxOrigin(row)
+  const origin = sourceRun ? rows.find(entry => entry.source === 'pipeline' && entry.run_id === sourceRun &&
+    entry.task_id === 'silver_clean') : undefined
+  const incident = row.diagnosis ? row : origin?.diagnosis ? origin : undefined
   const timestamp = recordedAt(row)
   const scenario = row.validation_scenario && scenarioNames[row.validation_scenario]
   const kind = operationKind(row.source)
@@ -146,6 +148,7 @@ function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execu
       <h2 id="execution-title" tabIndex={-1}>{taskNames[row.task_id] ?? row.task_id}</h2>
       <div className="detail-actions">
         <RunBadge row={row} />
+        {incident && <a className="text-link" href={incidentHref(incident)}>Voir le dossier d’incident →</a>}
         {kind && <a className="text-link" href={operationHref(kind, row.run_id)}>Suivre le run dans Prevyn →</a>}
         {row.result?.log_url && <a className="text-link" href={row.result.log_url}
           target="_blank" rel="noreferrer">Voir les logs <span aria-hidden="true">↗</span></a>}

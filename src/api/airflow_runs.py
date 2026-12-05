@@ -55,6 +55,7 @@ class Result(RunKey):
     log_url: HttpUrl | None = None
     error: ExecutionError | None = None
     sandbox_validation: SandboxValidation | None = None
+    source_run_id: str | None = None
 
 
 Record = TypeVar("Record", bound=RunKey)
