@@ -1,0 +1,6 @@
+transaction_id,account_id,card_id,amount,timestamp,merchant_id,mcc,merchant_city,merchant_state
+1,101,201,-50.00,2026-11-29 10:00:00,301,5411,Boston,MA
+1,101,201,-50.00,2026-11-29 10:00:00,301,5411,Boston,MA
+2,102,202,50.00,2026-11-29 10:00:00,301,5411,Boston,MA
+3,101,201,-25.00,2026-11-30 10:00:00,301,5411,Boston,MA
+4,102,202,25.00,2026-11-30 10:00:00,301,5411,Boston,MA

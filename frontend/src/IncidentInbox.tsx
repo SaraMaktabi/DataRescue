@@ -11,7 +11,7 @@ type ActiveSandbox = { run_id: string; source_run_id: string }
 type InboxItem = { row: Execution; filter: Filter; status: string; action: string; href: string; at?: string }
 
 function inboxItems(rows: Execution[], activeSandboxes: ActiveSandbox[]): InboxItem[] {
-  const origins = new Set(rows.filter(row => row.source === 'pipeline' && row.diagnosis?.id === 'R1').map(row => row.run_id))
+  const origins = new Set(rows.filter(row => row.source === 'pipeline' && (row.diagnosis?.id === 'R1' || row.diagnosis?.id === 'DUP')).map(row => row.run_id))
   const recoveries = new Set(rows.filter(row => row.source === 'sandbox' && row.recovery && origins.has(sandboxOrigin(row) ?? ''))
     .map(row => row.recovery?.run_id))
   const activeByOrigin = new Map(activeSandboxes.map(run => [run.source_run_id, run]))
@@ -42,6 +42,9 @@ function inboxItems(rows: Execution[], activeSandboxes: ActiveSandbox[]): InboxI
       return { ...item, filter: 'todo', status: attempts.length ? 'Validation refusée' : 'Renommage à vérifier',
         action: 'Vérifier le renommage', href: operationHref('closing', row.run_id) }
     }
+    if (row.diagnosis?.id === 'DUP') return { ...item, filter: 'todo',
+      status: row.diagnosis.conflicting_ids ? 'Revue humaine requise' : 'Copies exactes détectées',
+      action: row.diagnosis.conflicting_ids ? 'Examiner le conflit' : 'Vérifier le correctif', href }
     return { ...item, filter: 'todo', status: 'Diagnostic disponible', action: 'Ouvrir le diagnostic', href }
   }).sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0))
 }

@@ -8,8 +8,9 @@ from pathlib import Path
 from src.pipeline.paths import data_delta, data_raw, data_reports
 
 RECONCILIATION_CASES = ("gold_balanced", "gold_mismatch")
+MEMORY_CASES = ("memory_pressure", "memory_safe")
 IMPORTED_SCENARIO = "imported_csv"
-GOLD_VALIDATION_CASES = ("full_gold", *RECONCILIATION_CASES, IMPORTED_SCENARIO)
+GOLD_VALIDATION_CASES = ("full_gold", *RECONCILIATION_CASES, *MEMORY_CASES, IMPORTED_SCENARIO)
 VALIDATION_CASES = ("nominal", "missing_amount", *GOLD_VALIDATION_CASES)
 RECONCILIATION_COLUMNS = (
     "transaction_id", "account_id", "card_id", "amount", "timestamp", "merchant_id", "mcc",
@@ -73,8 +74,8 @@ def prepare_source(context: dict) -> Path:
     try:
         with temporary.open("w", encoding="utf-8", newline="") as copy:
             writer = csv.writer(copy)
-            if scenario in RECONCILIATION_CASES:
-                rows = RECONCILIATION_ROWS if scenario == "gold_balanced" else RECONCILIATION_ROWS[:-1]
+            if scenario in (*RECONCILIATION_CASES, *MEMORY_CASES):
+                rows = RECONCILIATION_ROWS[:-1] if scenario == "gold_mismatch" else RECONCILIATION_ROWS
                 writer.writerow(RECONCILIATION_COLUMNS)
                 writer.writerows(rows)
             else:

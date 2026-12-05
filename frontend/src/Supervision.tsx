@@ -68,7 +68,9 @@ export function Overview({ rows }: { rows: Execution[] }) {
         {approvals.length ? <ul>{approvals.slice(0, 4).map(row => {
           const validation = row.result!.sandbox_validation!
           return <ActivityItem key={executionKey(row)} row={row}
-            hint={`${validation.source_column} → ${validation.target_column} · ${number.format(validation.validated_rows)} lignes`} />
+            hint={validation.repair_kind === 'deduplicate'
+              ? `${number.format(validation.removed_rows ?? 0)} copie(s) retirée(s) · ${number.format(validation.validated_rows)} lignes validées`
+              : `${validation.source_column} → ${validation.target_column} · ${number.format(validation.validated_rows)} lignes`} />
         })}</ul> : <p className="empty-copy">Aucun correctif en attente d’approbation.</p>}
       </section>
       <section className="panel activity-panel" aria-labelledby="incidents-title">

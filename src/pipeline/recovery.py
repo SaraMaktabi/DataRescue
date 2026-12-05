@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import AwareDatetime, BaseModel
 
 from src.collector.airflow_events import run_record_path
-from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, SandboxValidation, repair_evidence
+from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, SandboxValidation, repair_plan
 from src.pipeline.validation import RECOVERY_DIR
 
 RECOVERY_DAG_ID = "datarescue_schema_recovery"
@@ -108,6 +108,7 @@ def require_recovery_approval(database: Path, incidents: Path, run_id: str) -> R
 
 
 def check_repair_evidence(incidents: Path, sandbox: SandboxValidation) -> None:
-    diagnosis = repair_evidence(incidents, sandbox.source_run_id, True, sandbox.source_column)
+    column = sandbox.source_column if sandbox.repair_kind == "rename" else None
+    diagnosis = repair_plan(incidents, sandbox.source_run_id, True, column, sandbox.repair_kind)
     if diagnosis["source_scenario"] != sandbox.source_scenario:
         raise ValueError("La source de l’incident a changé depuis la validation.")

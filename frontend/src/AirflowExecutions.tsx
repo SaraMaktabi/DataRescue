@@ -26,7 +26,7 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
       <div><dt>Colonnes manquantes</dt><dd>{diagnosis.missing_columns.join(', ')}</dd></div>
       <div><dt>Colonnes attendues</dt><dd>{diagnosis.expected_columns.join(', ')}</dd></div>
       <div><dt>Colonnes observées</dt><dd>{diagnosis.observed_columns.join(', ') || 'Aucune'}</dd></div>
-    </dl> : <>
+    </dl> : diagnosis.id === 'R7' && <>
       <p className="diagnosis-line">Jours non réconciliés · <strong>{number.format(diagnosis.non_reconciled)} sur {number.format(diagnosis.days)}</strong></p>
       {diagnosis.examples.map(item => <div className="difference-card" key={item.date}>
         <time dateTime={item.date}>{item.date.split('-').reverse().join('/')}</time>
@@ -168,7 +168,8 @@ function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execu
     {row.diagnosis && <IncidentDiagnosis row={row} diagnosis={row.diagnosis} />}
     {sandbox && <section className="detail-section" aria-labelledby="sandbox-heading">
       <h3 id="sandbox-heading">Résultat des contrôles Silver</h3>
-      <div className="sandbox-rename"><code>{sandbox.source_column}</code><span aria-label="vers">→</span><code>{sandbox.target_column}</code></div>
+      {sandbox.repair_kind === 'deduplicate' ? <p>{number.format(sandbox.removed_rows ?? 0)} copie(s) exacte(s) retirée(s).</p> :
+        <div className="sandbox-rename"><code>{sandbox.source_column}</code><span aria-label="vers">→</span><code>{sandbox.target_column}</code></div>}
       <dl className="data-points">
         <div><dt>Lignes Silver validées</dt><dd>{number.format(sandbox.validated_rows)} sur {number.format(sandbox.input_rows)}</dd></div>
         <div><dt>Contrôles qualité</dt><dd>{sandbox.duplicates} doublon · {sandbox.critical_nulls} valeur critique manquante</dd></div>

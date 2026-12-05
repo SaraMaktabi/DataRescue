@@ -50,6 +50,22 @@ la décision R7. Démarre Ollama et installe le modèle local avec
 `ollama pull qwen2.5:0.5b`. La variable `PREVYN_AGENT_MODEL` permet de
 choisir un autre modèle dans l’environnement de FastAPI.
 
+Pour démontrer la déduplication, importe le [CSV qui contient une copie
+exacte](docs/examples/transactions-doublon-exact.csv). Dans le dossier de
+l’incident, l’agent propose de vérifier le retrait d’une seule copie. Le bac
+à sable doit valider quatre transactions avant l’approbation humaine et R7.
+Le [CSV avec deux montants différents pour le même
+identifiant](docs/examples/transactions-doublon-conflictuel.csv) exige une
+revue humaine.
+
+Dans l’atelier, **Pression mémoire simulée** applique un modèle de régression
+logistique entraîné sur des charges synthétiques. Le score utilise les lignes
+et la taille mesurées à Bronze, ainsi qu’un budget simulé. Le dossier affiche
+le délai entre le score qui a déclenché l’alerte et l’échec injecté, comparé à
+une fenêtre de démonstration de 5 secondes. **Budget mémoire suffisant**
+reprend le même fichier avec un budget plus élevé. Cette mesure porte sur la
+simulation et sert à vérifier le parcours de l’alerte.
+
 Démarre les services Airflow et renseigne `DATARESCUE_AIRFLOW_USER` et
 `DATARESCUE_AIRFLOW_PASSWORD` dans le fichier `.env` pour utiliser l’atelier.
 

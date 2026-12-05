@@ -14,10 +14,12 @@ from starlette.concurrency import run_in_threadpool
 
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
 from src.llm_agent.diagnosis import DiagnosisUnavailable
-from src.llm_agent.schema_assistant import plan_schema_repair
+from src.llm_agent.schema_assistant import plan_duplicate_repair, plan_schema_repair
 from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import
 from src.pipeline.recovery import RECOVERY_DAG_ID
-from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, repair_evidence, schema_repair_diagnosis
+from src.pipeline.silver.sandbox import (
+    SANDBOX_DAG_ID, duplicate_repair_diagnosis, repair_evidence, repair_plan, schema_repair_diagnosis,
+)
 from src.pipeline.validation import IMPORTED_SCENARIO, RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,7 @@ router = APIRouter(prefix="/api/airflow")
 
 class ClosingLaunch(BaseModel):
     request_id: UUID
-    scenario: Literal["gold_balanced", "gold_mismatch", "missing_amount"]
+    scenario: Literal["gold_balanced", "gold_mismatch", "missing_amount", "memory_pressure", "memory_safe"]
 
 
 class SandboxLaunch(BaseModel):
@@ -39,18 +41,24 @@ class SandboxLaunch(BaseModel):
     source_run_id: str = Field(min_length=1, max_length=250)
     confirm_mapping: Literal[True]
     source_column: str | None = Field(default=None, min_length=1, max_length=128)
+    repair_kind: Literal["rename", "deduplicate"] = "rename"
 
 
 class AgentAnalysis(BaseModel):
     source_run_id: str = Field(min_length=1, max_length=250)
+    repair_kind: Literal["rename", "deduplicate"] = "rename"
 
 
 @router.post("/incidents/agent")
 def analyze_incident(request: AgentAnalysis) -> dict:
     try:
+        if request.repair_kind == "deduplicate":
+            return plan_duplicate_repair(duplicate_repair_diagnosis(ROOT / "data" / "incidents", request.source_run_id))
         diagnosis = schema_repair_diagnosis(ROOT / "data" / "incidents", request.source_run_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except DiagnosisUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     try:
         return plan_schema_repair(diagnosis)
     except DiagnosisUnavailable as exc:
@@ -94,15 +102,19 @@ async def launch_import(request_id: UUID, request: Request) -> dict:
 @router.post("/sandboxes", status_code=202)
 def launch_sandbox(request: SandboxLaunch) -> dict:
     try:
-        diagnosis = repair_evidence(
-            ROOT / "data" / "incidents", request.source_run_id, request.confirm_mapping, request.source_column,
-        )
+        args = (ROOT / "data" / "incidents", request.source_run_id, request.confirm_mapping, request.source_column)
+        if request.repair_kind == "rename":
+            column = repair_evidence(*args)["source_column"]
+        else:
+            repair_plan(*args, request.repair_kind)
+            column = None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return launch("sandbox", request.request_id, {
         "source_run_id": request.source_run_id,
         "confirm_mapping": True,
-        "source_column": diagnosis["source_column"],
+        "source_column": column,
+        **({"repair_kind": request.repair_kind} if request.repair_kind == "deduplicate" else {}),
     })
 
 

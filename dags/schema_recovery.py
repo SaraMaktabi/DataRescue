@@ -17,7 +17,7 @@ from src.pipeline.closing_tasks import (
 )
 from src.collector.airflow_events import INCIDENTS_DIR, collect_failure, collect_success
 from src.pipeline.recovery import APPROVALS_DB, COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, require_recovery_approval
-from src.pipeline.silver.sandbox import EXPECTED_COLUMN, ORIGINAL_COLUMN, repair_source
+from src.pipeline.silver.sandbox import ORIGINAL_COLUMN, apply_repair, repair_source
 from src.pipeline.validation import RECOVERY_SCENARIO, pipeline_delta, transaction_table
 from src.rules.reconciliation import RECOVERY_GATE_TASK, RECONCILIATION_TASK, check_recovery_allowed, require_balanced
 
@@ -39,9 +39,12 @@ def prepare_recovery(**context) -> dict:
         if source_version != evidence.bronze_version:
             raise ValueError("La table Bronze a changé depuis le bac à sable. Il faut valider le nouvel état.")
         bronze = spark.read.format("delta").option("versionAsOf", source_version).load(source).cache()
-        if bronze.count() != evidence.input_rows or evidence.source_column not in bronze.columns or EXPECTED_COLUMN in bronze.columns:
+        if bronze.count() != evidence.input_rows:
             raise ValueError("Les données Bronze diffèrent de celles validées en bac à sable.")
-        candidate = clean_transactions(bronze.withColumnRenamed(evidence.source_column, EXPECTED_COLUMN)).cache()
+        repaired = apply_repair(bronze, evidence.repair_kind, evidence.source_column)
+        if evidence.repair_kind == "deduplicate" and repaired.count() != evidence.input_rows - evidence.removed_rows:
+            raise ValueError("Le nombre de copies exactes diffère du correctif approuvé.")
+        candidate = clean_transactions(repaired).cache()
         if candidate.count() != evidence.validated_rows:
             raise ValueError("Le nettoyage ne reproduit pas le résultat validé en bac à sable.")
 
@@ -53,7 +56,7 @@ def prepare_recovery(**context) -> dict:
         if spark.read.format("delta").option("versionAsOf", backup_version).load(backup).count() != evidence.input_rows:
             raise ValueError("La sauvegarde Bronze est incomplète.")
         return {"backup_version": backup_version, "validated_rows": evidence.validated_rows,
-                "source_column": evidence.source_column}
+                "source_column": evidence.source_column, "repair_kind": evidence.repair_kind}
     finally:
         spark.stop()
 
@@ -72,7 +75,7 @@ def restart_silver(**context) -> dict:
     try:
         bronze = spark.read.format("delta").option("versionAsOf", backup["backup_version"]).load(source)
         source_column = backup.get("source_column", ORIGINAL_COLUMN)
-        silver = clean_transactions(bronze.withColumnRenamed(source_column, EXPECTED_COLUMN)).cache()
+        silver = clean_transactions(apply_repair(bronze, backup.get("repair_kind", "rename"), source_column)).cache()
         count = silver.count()
         if count != backup["validated_rows"]:
             raise ValueError("La reprise Silver diffère du résultat validé en bac à sable.")

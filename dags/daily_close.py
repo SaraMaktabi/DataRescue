@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+from time import sleep
 from pathlib import Path
 
 from airflow import DAG
+from airflow.exceptions import AirflowFailException
 from airflow.models.param import Param
 from airflow.operators.python import PythonOperator, ShortCircuitOperator
 
@@ -38,14 +40,19 @@ from src.pipeline.closing_tasks import (
     lineage_update, notify_completion, quality_check_transactions, report_export,
 )
 from src.pipeline.validation import (
-    GOLD_VALIDATION_CASES, VALIDATION_CASES, prepare_source,
+    GOLD_VALIDATION_CASES, IMPORTED_SCENARIO, VALIDATION_CASES, prepare_source,
     transaction_source, transaction_table, validation_case,
 )
 from src.prediction.airflow_score import predict_silver
+from src.prediction.memory_risk import DEMO_DELAY_SECONDS, MEMORY_BUDGETS, SimulatedMemoryPressure, simulated_peak
 from src.rules.reconciliation import RECOVERY_GATE_TASK, RECONCILIATION_TASK, check_recovery_allowed
 from src.utils.logging import get_logger
 
 log = get_logger("dag_daily_close")
+
+
+class MemoryDemoFailure(SimulatedMemoryPressure, AirflowFailException):
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -76,7 +83,7 @@ def bronze_ingest(**context) -> dict:
     df = (
         spark.read
         .option("header", "true")
-        .option("inferSchema", "true")
+        .option("inferSchema", validation_case(context) != IMPORTED_SCENARIO)
         .csv(str(source))
     )
     stats = df.agg(
@@ -100,13 +107,22 @@ def bronze_ingest(**context) -> dict:
 
 def silver_clean(**context) -> dict:
     """Nettoyage Bronze -> Silver."""
-    from src.pipeline.silver.transform import clean_transactions
+    from src.pipeline.silver.transform import check_bronze_duplicates, clean_transactions
     from src.pipeline.spark_session import get_spark
+
+    if budget := MEMORY_BUDGETS.get(validation_case(context)):
+        raw = context["ti"].xcom_pull(task_ids="bronze_ingest")
+        peak = simulated_peak(raw["bronze_count"], raw["file_size_mb"])
+        if peak > budget:
+            sleep(DEMO_DELAY_SECONDS)
+            raise MemoryDemoFailure(peak, budget)
 
     spark = get_spark("DAG-Silver")
     try:
         df = spark.read.format("delta").load(str(transaction_table(context, "bronze")))
-        df = clean_transactions(df)
+        cleaned = clean_transactions(df)
+        check_bronze_duplicates(df)
+        df = cleaned
         count = df.count()
         (
             df.write

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
+import MemoryForecast from './MemoryForecast'
 import {
   airflowPost, amount, executionsHref, incidentHref, operationHref, operationKind, sandboxOrigin, scenarioNames, taskNames,
   type Execution, type RunKind,
@@ -11,6 +12,8 @@ const scenarios = {
   gold_balanced: { mark: '=', title: 'Clôture équilibrée', description: 'Vérifier le chemin complet jusqu’à la notification et aux rapports Gold.' },
   missing_amount: { mark: '↻', title: 'Incident de schéma', description: 'Diagnostiquer R1, tester le correctif en bac à sable et approuver la reprise.' },
   gold_mismatch: { mark: '≠', title: 'Écart de réconciliation', description: 'Vérifier l’export Gold et le blocage de la clôture par R7.' },
+  memory_pressure: { mark: '!', title: 'Pression mémoire simulée', description: 'Observer le score avant Silver et mesurer le temps entre l’alerte et l’échec simulé.' },
+  memory_safe: { mark: '✓', title: 'Budget mémoire suffisant', description: 'Relancer le même volume avec un budget simulé plus élevé.' },
 }
 type Scenario = keyof typeof scenarios
 const titles = { closing: 'Clôture bancaire', sandbox: 'Validation en bac à sable', recovery: 'Reprise après approbation' }
@@ -86,8 +89,8 @@ function ImportPanel() {
   </section>
 }
 
-function LaunchPanel({ rows }: { rows: Execution[] }) {
-  const [selected, setSelected] = useState<Scenario>('gold_balanced')
+function LaunchPanel({ rows, initialScenario }: { rows: Execution[]; initialScenario: Scenario }) {
+  const [selected, setSelected] = useState<Scenario>(initialScenario)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const requestId = useRef<string>(null)
@@ -199,13 +202,14 @@ function RunView({ kind, runId, rows, onRefresh }: {
   const evidence = validation?.result?.sandbox_validation
   const sandbox = rows.find(row => row.result?.sandbox_validation?.source_run_id === runId)
   const failure = runRows.find(row => row.result?.status === 'failed' && row.result.error && !row.diagnosis)
-  const prediction = runRows.find(row => row.prediction)?.prediction
+  const predicted = runRows.find(row => row.prediction)
+  const prediction = predicted?.prediction
   const origin = run?.source_run_id
   const linkedSandbox = kind === 'recovery' ? rows.find(row =>
     row.source === 'sandbox' && row.recovery?.run_id === runId && row.recovery?.sandbox_run_id === row.run_id) : undefined
   const sourceRun = origin ?? (linkedSandbox && sandboxOrigin(linkedSandbox))
-  const incident = schema ?? (sourceRun && rows.find(row =>
-    row.source === 'pipeline' && row.run_id === sourceRun && row.diagnosis?.id === 'R1')) ?? mismatch
+  const incident = runRows.find(row => row.diagnosis) ?? (sourceRun ? rows.find(row =>
+    row.source === 'pipeline' && row.run_id === sourceRun && row.diagnosis) : undefined)
   const order = kind === 'recovery' ? recoveryOrder : taskOrder
   const tasks = run?.tasks.slice().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) ?? []
   const settled = tasks.filter(task => task.state &&
@@ -246,6 +250,14 @@ function RunView({ kind, runId, rows, onRefresh }: {
           </li>)}</ol></> : <p>Airflow prépare les tâches de cette exécution.</p>}
       </section>
       <div className="studio-outcomes">
+        {predicted && <MemoryForecast row={predicted} />}
+        {incident?.diagnosis?.id === 'DUP' && <section className="panel studio-panel">
+          <h2>Transactions en double</h2>
+          <p>{incident.diagnosis.probable_cause}</p>
+          <a className="text-link" href={incidentHref(incident)}>
+            {incident.diagnosis.conflicting_ids ? 'Examiner le conflit' : 'Analyser les copies avec l’agent'} →
+          </a>
+        </section>}
         {prediction && <section className="panel studio-panel">
           <h2>Prévision avant Silver</h2>
           {prediction.failure_score === null ? <p>Score indisponible pour cette exécution.</p> :
@@ -261,7 +273,8 @@ function RunView({ kind, runId, rows, onRefresh }: {
         </section>}
         {validation && evidence && <section className="panel studio-panel">
           <h2>Correctif validé</h2>
-          <p><code>{evidence.source_column}</code> → <code>{evidence.target_column}</code></p>
+          {evidence.repair_kind === 'deduplicate' ? <p>{evidence.removed_rows} copie(s) exacte(s) retirée(s).</p> :
+            <p><code>{evidence.source_column}</code> → <code>{evidence.target_column}</code></p>}
           <p><strong>{evidence.validated_rows} sur {evidence.input_rows}</strong> lignes Silver validées · Bronze v{evidence.bronze_version}</p>
           <p>{evidence.duplicates} doublon(s) · {evidence.critical_nulls} valeur(s) critique(s) manquante(s)</p>
           <RecoveryApproval row={validation} onRefresh={onRefresh} />
@@ -296,9 +309,11 @@ export default function ClosingStudio({ rows, filters, onRefresh }: {
 }) {
   const kind = filters.get('kind')
   const runId = filters.get('run')
+  const requested = filters.get('scenario')
+  const initialScenario = requested && Object.hasOwn(scenarios, requested) ? requested as Scenario : 'gold_balanced'
   return <div className="studio">
     {runId && (kind === 'closing' || kind === 'sandbox' || kind === 'recovery')
       ? <RunView key={JSON.stringify([kind, runId])} kind={kind} runId={runId} rows={rows} onRefresh={onRefresh} />
-      : <LaunchPanel rows={rows} />}
+      : <LaunchPanel key={initialScenario} rows={rows} initialScenario={initialScenario} />}
   </div>
 }

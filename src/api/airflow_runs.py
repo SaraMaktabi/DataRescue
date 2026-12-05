@@ -5,14 +5,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TypeVar
 
-from pydantic import AwareDatetime, BaseModel, HttpUrl, ValidationError
+from pydantic import AwareDatetime, BaseModel, HttpUrl, TypeAdapter, ValidationError
 
 from src.pipeline.recovery import COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval
 from src.pipeline.silver.sandbox import AMOUNT_ALIASES, SANDBOX_DAG_ID, SandboxValidation, amount_candidates
 from src.rules.reconciliation import diagnose_reconciliation
+from src.rules.duplicates import diagnose_duplicates
 from src.rules.schema_diagnosis import diagnose_schema
 
 log = logging.getLogger(__name__)
+AwareDatetimeAdapter = TypeAdapter(AwareDatetime)
 SOURCES = {
     "datarescue_collector_demo": "demo",
     "datarescue_reconciliation_demo": "demo",
@@ -27,7 +29,8 @@ class RunKey(BaseModel):
     run_id: str
     task_id: str
     validation_scenario: Literal[
-        "nominal", "missing_amount", "full_gold", "gold_balanced", "gold_mismatch", "schema_recovery", "imported_csv"
+        "nominal", "missing_amount", "full_gold", "gold_balanced", "gold_mismatch", "schema_recovery", "imported_csv",
+        "memory_pressure", "memory_safe",
     ] | None = None
 
     def key(self) -> tuple[str, str, str]:
@@ -40,6 +43,7 @@ class Prediction(RunKey):
     failure_score: float | None = None
     threshold: float | None = None
     alert: bool | None = None
+    memory: dict | None = None
 
 
 class ExecutionError(BaseModel):
@@ -90,7 +94,22 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
         timestamps = [value for value in (prediction.scored_at if prediction else None,
                                           result.collected_at if result else None) if value is not None]
         evidence = result.error.evidence if result and result.status == "failed" and result.error else None
-        diagnosis = diagnose_reconciliation(evidence) or diagnose_schema(evidence)
+        diagnosis = diagnose_reconciliation(evidence) or diagnose_schema(evidence) or diagnose_duplicates(evidence)
+        if isinstance(evidence, dict) and evidence.get("error_code") == "simulated_memory_pressure":
+            try:
+                observed = AwareDatetimeAdapter.validate_python(evidence.get("observed_at"))
+            except ValidationError:
+                observed = None
+            memory = prediction.memory if prediction else None
+            lead = (observed - prediction.scored_at).total_seconds() if observed and prediction and memory and memory.get("alert") else None
+            diagnosis = {
+                "id": "MEM", "label": "Pression mémoire simulée",
+                "probable_cause": "Le pic simulé dépasse le budget mémoire configuré pour Silver.",
+                "proposed_action": "Revoir le budget mémoire ou fractionner la charge avant de relancer.",
+                "validation": "Comparer le budget et la charge, puis vérifier le résultat du prochain run.",
+                "peak_mb": evidence.get("peak_mb"), "budget_mb": evidence.get("budget_mb"),
+                "lead_seconds": lead if lead is not None and lead >= 0 else None,
+            }
         if diagnosis and diagnosis["id"] == "R1":
             candidates = amount_candidates(diagnosis, result.validation_scenario) if result else []
             diagnosis["amount_candidates"] = candidates

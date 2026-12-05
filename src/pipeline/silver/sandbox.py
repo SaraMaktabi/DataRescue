@@ -12,6 +12,7 @@ from src.pipeline.imported_transactions import MERCHANT_COLUMNS
 from src.pipeline.silver.schema import SILVER_COLUMNS
 from src.pipeline.validation import IMPORTED_SCENARIO, transaction_table
 from src.rules.schema_diagnosis import diagnose_schema
+from src.rules.duplicates import diagnose_duplicates
 
 ORIGINAL_COLUMN = "amount_renamed"
 EXPECTED_COLUMN = "amount"
@@ -23,14 +24,16 @@ SANDBOX_DIR = Path(__file__).resolve().parents[3] / "data" / "scenarios" / "airf
 
 class SandboxValidation(BaseModel):
     source_run_id: str
-    source_column: str = Field(default=ORIGINAL_COLUMN, min_length=1, max_length=128)
-    target_column: Literal["amount"] = EXPECTED_COLUMN
+    source_column: str | None = Field(default=ORIGINAL_COLUMN, min_length=1, max_length=128)
+    target_column: Literal["amount"] | None = EXPECTED_COLUMN
     source_scenario: Literal["missing_amount", "imported_csv"] = "missing_amount"
     bronze_version: int = Field(ge=0)
     input_rows: int = Field(gt=0)
     validated_rows: int = Field(gt=0)
     duplicates: Literal[0]
     critical_nulls: Literal[0]
+    repair_kind: Literal["rename", "deduplicate"] = "rename"
+    removed_rows: int = Field(default=0, ge=0)
 
 
 def amount_candidates(diagnosis: dict, scenario: str | None) -> list[str]:
@@ -51,7 +54,7 @@ def amount_candidates(diagnosis: dict, scenario: str | None) -> list[str]:
     ]
 
 
-def schema_repair_diagnosis(incidents: Path, source_run_id: str) -> dict:
+def incident_record(incidents: Path, source_run_id: str) -> dict:
     dag_id, task_id = "datarescue_daily_close", "silver_clean"
     record_path = run_record_path(incidents, dag_id, source_run_id, task_id)
     try:
@@ -69,12 +72,46 @@ def schema_repair_diagnosis(incidents: Path, source_run_id: str) -> dict:
     scenario = record.get("validation_scenario")
     if scenario not in ("missing_amount", IMPORTED_SCENARIO):
         raise ValueError("Sélectionne un incident Silver d’un scénario isolé ou d’un CSV importé.")
+    return record
 
+
+def schema_repair_diagnosis(incidents: Path, source_run_id: str) -> dict:
+    record = incident_record(incidents, source_run_id)
     error = record.get("error")
     diagnosis = diagnose_schema(error.get("evidence")) if isinstance(error, dict) else None
     if not diagnosis or diagnosis["missing_columns"] != [EXPECTED_COLUMN]:
         raise ValueError("Le diagnostic R1 doit identifier uniquement la colonne amount comme manquante.")
-    return {**diagnosis, "source_scenario": scenario}
+    return {**diagnosis, "source_scenario": record["validation_scenario"]}
+
+
+def duplicate_repair_diagnosis(incidents: Path, source_run_id: str) -> dict:
+    record = incident_record(incidents, source_run_id)
+    error = record.get("error")
+    diagnosis = diagnose_duplicates(error.get("evidence")) if isinstance(error, dict) else None
+    if not diagnosis or record["validation_scenario"] != IMPORTED_SCENARIO:
+        raise ValueError("La déduplication exige un incident de doublons dans un CSV importé.")
+    return diagnosis
+
+
+def repair_plan(incidents: Path, source_run_id: str, confirmed: bool,
+                source_column: str | None, repair_kind: str) -> dict:
+    if repair_kind == "rename":
+        return repair_evidence(incidents, source_run_id, confirmed, source_column)
+    diagnosis = duplicate_repair_diagnosis(incidents, source_run_id)
+    if confirmed is not True or diagnosis["conflicting_ids"] or source_column is not None:
+        raise ValueError("La déduplication exige une confirmation et aucun identifiant conflictuel.")
+    return {**diagnosis, "repair_kind": "deduplicate", "source_column": None,
+            "source_scenario": IMPORTED_SCENARIO}
+
+
+def apply_repair(bronze, repair_kind: str, source_column: str | None):
+    from src.pipeline.silver.transform import remove_exact_duplicates
+
+    if repair_kind == "deduplicate":
+        return remove_exact_duplicates(bronze)
+    if source_column not in bronze.columns or EXPECTED_COLUMN in bronze.columns:
+        raise ValueError("Le schéma Bronze ne permet plus le renommage approuvé.")
+    return bronze.withColumnRenamed(source_column, EXPECTED_COLUMN)
 
 
 def repair_evidence(incidents: Path, source_run_id: str, confirm_mapping: bool,
@@ -104,6 +141,7 @@ def validate_schema_repair(source_run_id: str, sandbox_run_id: str, diagnosis: d
     from src.pipeline.spark_session import get_spark
 
     scenario, source_column = diagnosis["source_scenario"], diagnosis["source_column"]
+    kind = diagnosis.get("repair_kind", "rename")
     source = repair_source(source_run_id, scenario)
     destination = SANDBOX_DIR / hashlib.sha256(sandbox_run_id.encode("utf-8")).hexdigest() / "silver"
     if not source.is_dir():
@@ -113,31 +151,37 @@ def validate_schema_repair(source_run_id: str, sandbox_run_id: str, diagnosis: d
     try:
         version = DeltaTable.forPath(spark, str(source)).history(1).select("version").first()[0]
         bronze = spark.read.format("delta").option("versionAsOf", version).load(str(source))
-        if bronze.columns != diagnosis["observed_columns"]:
+        if kind == "rename" and bronze.columns != diagnosis["observed_columns"]:
             raise ValueError("Le schéma Bronze a changé depuis le diagnostic R1.")
 
-        identifier = "`" + source_column.replace("`", "``") + "`"
+        candidate = apply_repair(bronze, kind, source_column).cache()
+        identifier = "`" + EXPECTED_COLUMN + "`"
         parsed = F.expr(f"try_cast({identifier} as double)")
         invalid = F.col(identifier).isNotNull() & parsed.isNull()
         if scenario == IMPORTED_SCENARIO:
             invalid = parsed.isNull() | F.isnan(parsed) | (F.abs(parsed) == float("inf"))
-        input_rows, invalid_amounts = bronze.agg(
+        candidate_rows, invalid_amounts = candidate.agg(
             F.count("*"),
             F.count(F.when(invalid, 1)),
         ).first()
         if invalid_amounts:
             raise ValueError(f"{invalid_amounts} montants ne peuvent pas être convertis au format Silver.")
 
-        silver = clean_transactions(bronze.withColumnRenamed(source_column, EXPECTED_COLUMN)).cache()
+        input_rows = bronze.count() if kind == "deduplicate" else candidate_rows
+        if kind == "deduplicate" and candidate_rows >= input_rows:
+            raise ValueError("Aucune copie exacte à retirer dans la version Bronze courante.")
+        silver = clean_transactions(candidate).cache()
         quality = check_transaction_quality(silver)
         if not quality["total"]:
             raise ValueError("Le correctif n'a produit aucune ligne Silver valide.")
-        if scenario == IMPORTED_SCENARIO and quality["total"] != input_rows:
+        if scenario == IMPORTED_SCENARIO and quality["total"] != candidate_rows:
             raise ValueError("Le passage en Silver ferait perdre des transactions du fichier importé.")
 
         silver.write.format("delta").mode("overwrite").save(str(destination))
         return SandboxValidation(
             source_run_id=source_run_id, source_column=source_column, source_scenario=scenario,
+            target_column=EXPECTED_COLUMN if kind == "rename" else None,
+            repair_kind=kind, removed_rows=input_rows - candidate_rows,
             bronze_version=version, input_rows=input_rows,
             validated_rows=quality["total"], duplicates=quality["duplicates"], critical_nulls=quality["nulls"],
         )

@@ -5,6 +5,7 @@ import {
 } from './airflow'
 import { incidentWorkflow } from './incidentWorkflow'
 import IncidentAgent from './IncidentAgent'
+import MemoryForecast from './MemoryForecast'
 import './incident-dossiers.css'
 
 type Event = { title: string; detail?: string; at: string; tone?: 'success' | 'alert'; row?: Execution }
@@ -12,7 +13,8 @@ type Event = { title: string; detail?: string; at: string; tone?: 'success' | 'a
 function buildDossier(origin: Execution, rows: Execution[]) {
   const { attempts, approved, sandbox, recovery, recoveryRows, reconciliation } = incidentWorkflow(origin, rows)
   const evidence = sandbox?.result?.sandbox_validation
-  const stage = origin.diagnosis?.id === 'R7' ? 'Revue humaine requise'
+  const stage = origin.diagnosis?.id === 'R7' || (origin.diagnosis?.id === 'DUP' && origin.diagnosis.conflicting_ids)
+    ? 'Revue humaine requise'
     : recovery ? recoveryLabels[recovery.status] : evidence ? 'Correctif validé'
     : attempts.length ? 'Validation refusée' : 'Diagnostic disponible'
   const tone = recovery?.status === 'completed' || (!recovery && evidence) ? 'success'
@@ -41,8 +43,9 @@ function buildDossier(origin: Execution, rows: Execution[]) {
     const validation = attempt.result.sandbox_validation
     events.push({
       title: validation ? 'Correctif validé en bac à sable' : 'Validation en bac à sable refusée',
-      detail: validation
-        ? `${validation.source_column} → ${validation.target_column} · ${number.format(validation.validated_rows)} / ${number.format(validation.input_rows)} lignes`
+      detail: validation ? (validation.repair_kind === 'deduplicate'
+        ? `${validation.removed_rows} copie(s) retirée(s) · ${validation.validated_rows} transactions conservées`
+        : `${validation.source_column} → ${validation.target_column} · ${number.format(validation.validated_rows)} / ${number.format(validation.input_rows)} lignes`)
         : attempt.result.error?.message,
       at: attempt.result.ended_at ?? attempt.result.collected_at, tone: validation ? 'success' : 'alert', row: attempt,
     })
@@ -120,7 +123,8 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           <a className="text-link" href={kind ? operationHref(kind, origin.run_id) : executionsHref({ row: origin })}>Ouvrir l’exécution →</a>
         </div>
       </header>
-      {diagnosis.id === 'R1' && origin.source === 'pipeline' && origin.task_id === 'silver_clean' &&
+      <MemoryForecast row={origin} />
+      {(diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' && origin.task_id === 'silver_clean' &&
         (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount') &&
         <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
       {diagnosis.id === 'R1' && <section className="panel dossier-section">

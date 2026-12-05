@@ -1,7 +1,7 @@
 import { sandboxOrigin, type Execution } from './airflow'
 
 export function incidentWorkflow(origin: Execution, rows: Execution[]) {
-  const attempts = origin.diagnosis?.id === 'R1' && origin.source === 'pipeline'
+  const attempts = (origin.diagnosis?.id === 'R1' || origin.diagnosis?.id === 'DUP') && origin.source === 'pipeline'
     ? rows.filter(row => row.source === 'sandbox' && sandboxOrigin(row) === origin.run_id)
     : []
   const approved = attempts.filter(row => row.recovery?.sandbox_run_id === row.run_id)

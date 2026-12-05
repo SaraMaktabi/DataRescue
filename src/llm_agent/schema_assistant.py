@@ -14,6 +14,23 @@ class SchemaAssessment(BaseModel):
     source_column: str | None
 
 
+class DuplicateAssessment(BaseModel):
+    decision: Literal["sandbox", "insufficient"]
+
+
+def plan_duplicate_repair(diagnosis: dict) -> dict:
+    if diagnosis["conflicting_ids"]:
+        return {**diagnosis, "decision": "review", "model": None}
+    assessment, model = ask_ollama(DuplicateAssessment, [
+        {"role": "system", "content": (
+            "Select the next action: exact copies -> sandbox; conflicting rows -> insufficient. "
+            'Reply JSON only. Example input exact copies, answer {"decision":"sandbox"}.'
+        )},
+        {"role": "user", "content": "Exact copies. Validate removal on a copy."},
+    ], max_tokens=32, model=os.getenv("PREVYN_AGENT_MODEL", "qwen2.5:0.5b"))
+    return {**diagnosis, "decision": assessment.decision, "model": model}
+
+
 def plan_schema_repair(diagnosis: dict) -> dict:
     candidates = amount_candidates(diagnosis, diagnosis["source_scenario"])
     recognized = [column for column in candidates if column.lower() in AMOUNT_ALIASES]

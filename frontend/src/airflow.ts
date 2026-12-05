@@ -28,6 +28,15 @@ export type Diagnosis = {
   amount_candidates?: string[]
   suggested_amount_columns?: string[]
 } | {
+  id: 'DUP'
+  duplicate_ids: number
+  conflicting_ids: number
+} | {
+  id: 'MEM'
+  peak_mb: number | null
+  budget_mb: number | null
+  lead_seconds: number | null
+} | {
   id: 'R7'
   days: number
   non_reconciled: number
@@ -41,13 +50,17 @@ export type Execution = {
   run_id: string
   task_id: string
   source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'gold_balanced' | 'gold_mismatch' | 'schema_recovery' | 'imported_csv' | null
+  validation_scenario: keyof typeof scenarioNames | null
   prediction: null | {
     scored_at: string
     status: 'scored' | 'unavailable'
     failure_score: number | null
     threshold: number | null
     alert: boolean | null
+    memory?: null | {
+      score: number; threshold: number; alert: boolean; input_rows: number
+      file_size_mb: number; budget_mb: number; simulated: boolean; min_action_seconds: number
+    }
   }
   result: null | {
     collected_at: string
@@ -59,13 +72,15 @@ export type Execution = {
     error: { message: string } | null
     sandbox_validation: null | {
       source_run_id: string
-      source_column: string
-      target_column: string
+      source_column: string | null
+      target_column: string | null
       bronze_version: number
       input_rows: number
       validated_rows: number
       duplicates: number
       critical_nulls: number
+      repair_kind?: 'rename' | 'deduplicate'
+      removed_rows?: number
     }
   }
   diagnosis: Diagnosis | null
@@ -86,7 +101,7 @@ export const taskNames: Record<string, string> = {
   report_export: 'Export des rapports',
   check_recovery_allowed: 'Contrôle de clôture',
   prepare_recovery: 'Contrôle avant reprise',
-  validate_schema_repair: 'Validation du correctif R1',
+  validate_schema_repair: 'Validation du correctif',
   notify_completion: 'Fin de la clôture',
   silver_schema_demo: 'Contrôle du schéma Silver',
 }
@@ -97,8 +112,10 @@ export const scenarioNames = {
   full_gold: 'Validation · clôture jusqu’à Gold',
   gold_balanced: 'Validation · clôture équilibrée',
   gold_mismatch: 'Validation · clôture avec écart',
-  schema_recovery: 'Correctif R1 approuvé',
+  schema_recovery: 'Correctif approuvé',
   imported_csv: 'Clôture sur CSV importé',
+  memory_pressure: 'Pression mémoire simulée',
+  memory_safe: 'Budget mémoire suffisant',
 }
 
 export const recoveryLabels: Record<Recovery['status'], string> = {

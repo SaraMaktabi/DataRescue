@@ -7,12 +7,13 @@ from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
 
 from src.collector.airflow_events import INCIDENTS_DIR, collect_task_result
-from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, repair_evidence, validate_schema_repair
+from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, repair_plan, validate_schema_repair
 
 
 def validate_amount_mapping(params, run_id) -> dict:
     source_run_id = params["source_run_id"]
-    diagnosis = repair_evidence(INCIDENTS_DIR, source_run_id, params["confirm_mapping"], params["source_column"])
+    diagnosis = repair_plan(INCIDENTS_DIR, source_run_id, params["confirm_mapping"],
+                            params["source_column"], params["repair_kind"])
     return validate_schema_repair(source_run_id, run_id, diagnosis).model_dump(mode="json")
 
 
@@ -37,6 +38,7 @@ with DAG(
         "source_run_id": Param("", type="string", maxLength=250, title="Identifiant du run Silver en échec"),
         "confirm_mapping": Param(False, type="boolean", title="Confirmer le renommage vers amount"),
         "source_column": Param(None, type=["null", "string"], maxLength=128, title="Colonne source du montant"),
+        "repair_kind": Param("rename", enum=["rename", "deduplicate"], title="Correctif à vérifier"),
     },
 ) as dag:
     PythonOperator(

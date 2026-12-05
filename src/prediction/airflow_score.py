@@ -10,6 +10,7 @@ from src.collector.airflow_events import INCIDENTS_DIR, write_run_record
 from src.pipeline.validation import validation_case
 from src.prediction.generate_history import FEATURE_COLUMNS
 from src.prediction.portable_xgboost import ARTIFACT, PortableXGBoost
+from src.prediction.memory_risk import memory_prediction
 
 PREDICTIONS_DIR = INCIDENTS_DIR.with_name("airflow_predictions")
 log = logging.getLogger(__name__)
@@ -67,6 +68,8 @@ def score_silver(metrics: dict | None, dag_id: str, run_id: str, task_id: str,
     }
     if scenario:
         record["validation_scenario"] = scenario
+    if metrics and scenario and (memory := memory_prediction(metrics, scenario)):
+        record["memory"] = memory
     try:
         if features["input_rows"] is None:
             raise ValueError("Mesures Bronze indisponibles.")

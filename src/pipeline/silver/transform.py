@@ -3,6 +3,26 @@
 from pyspark.sql import DataFrame, functions as F
 
 from src.pipeline.silver.schema import SILVER_COLUMNS, validate_silver_schema
+from src.rules.duplicates import DuplicateTransactions
+
+
+def check_bronze_duplicates(df: DataFrame) -> None:
+    identifier = F.expr("try_cast(transaction_id as bigint)")
+    counts = df.filter(identifier.isNotNull()).groupBy(identifier).agg(
+        F.count("*").alias("copies"),
+        F.countDistinct(F.struct(*(F.col("`" + col.replace("`", "``") + "`") for col in df.columns))).alias("variants"),
+    )
+    duplicates, conflicts = counts.where(F.col("copies") > 1).agg(
+        F.count("*"), F.count(F.when(F.col("variants") > 1, 1)),
+    ).first()
+    if duplicates:
+        raise DuplicateTransactions(duplicates, conflicts)
+
+
+def remove_exact_duplicates(df: DataFrame) -> DataFrame:
+    distinct = df.dropDuplicates()
+    check_bronze_duplicates(distinct)
+    return distinct
 
 
 def clean_transactions(df: DataFrame) -> DataFrame:

@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import { airflowPost, operationHref } from './airflow'
 
-export default function SandboxLaunch({ sourceRunId, candidates, suggestions, onLaunched }: {
-  sourceRunId: string; candidates: string[]; suggestions: string[]; onLaunched?: (runId: string) => void
+export default function SandboxLaunch({ sourceRunId, candidates, suggestions, onLaunched, deduplicate = false }: {
+  sourceRunId: string; candidates: string[]; suggestions: string[]; onLaunched?: (runId: string) => void; deduplicate?: boolean
 }) {
   const requestId = useRef<string>(null)
   const [pending, setPending] = useState(false)
@@ -15,7 +15,8 @@ export default function SandboxLaunch({ sourceRunId, candidates, suggestions, on
     setError('')
     try {
       const { run_id } = await airflowPost('sandboxes', {
-        request_id: requestId.current, source_run_id: sourceRunId, confirm_mapping: true, source_column: selected,
+        request_id: requestId.current, source_run_id: sourceRunId, confirm_mapping: true,
+        ...(deduplicate ? { repair_kind: 'deduplicate' } : { source_column: selected }),
       })
       if (onLaunched) onLaunched(run_id)
       else window.location.hash = operationHref('sandbox', run_id)
@@ -27,7 +28,7 @@ export default function SandboxLaunch({ sourceRunId, candidates, suggestions, on
   }
 
   return <div className="sandbox-launch">
-    <label>Colonne à renommer en <code>amount</code>
+    {!deduplicate && <label>Colonne à renommer en <code>amount</code>
       <select value={selected} disabled={pending} onChange={event => {
         requestId.current = null
         setSelected(event.target.value)
@@ -38,9 +39,9 @@ export default function SandboxLaunch({ sourceRunId, candidates, suggestions, on
           {column}{suggestions.includes(column) ? ' (nom reconnu)' : ''}
         </option>)}
       </select>
-    </label>
+    </label>}
     {suggestions.length > 1 && <p>Plusieurs noms correspondent au montant. Vérifie la colonne auprès de la source.</p>}
-    <button className="button button-primary" onClick={() => void launch()} disabled={pending || !selected}>
+    <button className="button button-primary" onClick={() => void launch()} disabled={pending || (!deduplicate && !selected)}>
       {pending ? 'Lancement…' : 'Valider en bac à sable'}
     </button>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
