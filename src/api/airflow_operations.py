@@ -88,6 +88,20 @@ def launch_sandbox(request: SandboxLaunch) -> dict:
     })
 
 
+@router.get("/sandboxes/active")
+def active_sandboxes() -> dict:
+    query = urlencode({"state": ["running", "queued"], "limit": 100}, doseq=True)
+    try:
+        result = airflow_request(ROOT, f"dags/{SANDBOX_DAG_ID}/dagRuns?{query}")
+    except (AirflowUnavailable, URLError, TimeoutError, ValueError) as exc:
+        raise HTTPException(503, "Le suivi en direct du bac à sable est indisponible.") from exc
+    return {"runs": [
+        {"run_id": run["dag_run_id"], "source_run_id": run["conf"]["source_run_id"]}
+        for run in result["dag_runs"]
+        if run["state"] in ("running", "queued") and (run.get("conf") or {}).get("source_run_id")
+    ]}
+
+
 def run_details(kind: RunKind, run_id: str) -> tuple[dict, list[dict]]:
     # Airflow run identifiers never need path separators.
     if not run_id or len(run_id) > 250 or any(character in run_id for character in "/\\") or run_id in (".", ".."):

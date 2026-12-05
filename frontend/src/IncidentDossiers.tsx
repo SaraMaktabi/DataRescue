@@ -1,23 +1,16 @@
 import {
   amount, date, decisionLabel, executionKey, executionsHref, incidentHref, number,
-  operationHref, operationKind, recoveryLabels, sandboxOrigin, score, sourceNames, taskNames,
+  operationHref, operationKind, recoveryLabels, score, sourceNames, taskNames,
   type Execution,
 } from './airflow'
+import { incidentWorkflow } from './incidentWorkflow'
 import './incident-dossiers.css'
 
 type Event = { title: string; detail?: string; at: string; tone?: 'success' | 'alert'; row?: Execution }
 
 function buildDossier(origin: Execution, rows: Execution[]) {
-  const attempts = origin.diagnosis?.id === 'R1' && origin.source === 'pipeline'
-    ? rows.filter(row => row.source === 'sandbox' && sandboxOrigin(row) === origin.run_id)
-    : []
-  const approved = attempts.filter(row => row.recovery?.sandbox_run_id === row.run_id)
-  const sandbox = approved[0] ?? attempts.find(row => row.result?.sandbox_validation)
+  const { attempts, approved, sandbox, recovery, recoveryRows, reconciliation } = incidentWorkflow(origin, rows)
   const evidence = sandbox?.result?.sandbox_validation
-  const recovery = sandbox?.recovery
-  const recoveryRows = recovery ? rows.filter(row => row.source === 'recovery' && row.run_id === recovery.run_id) : []
-  const reconciliation = recoveryRows.find(row => row.diagnosis?.id === 'R7')?.diagnosis
-    ?? (origin.diagnosis?.id === 'R7' ? origin.diagnosis : null)
   const stage = origin.diagnosis?.id === 'R7' ? 'Revue humaine requise'
     : recovery ? recoveryLabels[recovery.status] : evidence ? 'Correctif validé'
     : attempts.length ? 'Validation refusée' : 'Diagnostic disponible'

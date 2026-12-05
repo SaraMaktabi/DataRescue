@@ -30,6 +30,10 @@ Dans **Dossiers d’incident**, retrouve les preuves du diagnostic, la correctio
 avant/après, l’approbation et la chronologie de la reprise. Le dossier peut
 être exporté en JSON.
 
+La **Boîte de réception** regroupe les incidents **À traiter**, **En cours** et
+**Résolus**. Chaque ligne ouvre le dossier associé et propose l’action qui
+correspond à son état.
+
 Pour tester R1 sur des données reçues, importe
 [`transactions-r1-equilibrees.csv`](docs/examples/transactions-r1-equilibrees.csv)
 dans **Clôturer un fichier reçu**. Silver signale l’absence de `amount`. Dans

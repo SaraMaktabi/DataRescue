@@ -73,7 +73,7 @@ export function Overview({ rows }: { rows: Execution[] }) {
       </section>
       <section className="panel activity-panel" aria-labelledby="incidents-title">
         <header className="section-heading"><h2 id="incidents-title">Incidents récents</h2>
-          {incidents.length > 0 && <a className="text-link" href={executionsHref({ status: 'failed' })}>Tout voir</a>}
+          <a className="text-link" href="#reception">Boîte de réception →</a>
         </header>
         {incidents.length ? <ul>{incidents.map(row => {
           const difference = row.diagnosis?.id === 'R7' ? row.diagnosis.examples[0]?.difference : undefined
