@@ -12,12 +12,13 @@ GOLD_VALIDATION_CASES = ("full_gold", *RECONCILIATION_CASES)
 VALIDATION_CASES = ("nominal", "missing_amount", *GOLD_VALIDATION_CASES)
 RECONCILIATION_COLUMNS = (
     "transaction_id", "account_id", "card_id", "amount", "timestamp", "merchant_id", "mcc",
+    "merchant_city", "merchant_state",
 )
 RECONCILIATION_ROWS = (
-    (1, 101, 201, "-50.00", "2026-11-29 10:00:00", 301, 5411),
-    (2, 102, 202, "50.00", "2026-11-29 10:00:00", 301, 5411),
-    (3, 101, 201, "-25.00", "2026-11-30 10:00:00", 301, 5411),
-    (4, 102, 202, "25.00", "2026-11-30 10:00:00", 301, 5411),
+    (1, 101, 201, "-50.00", "2026-11-29 10:00:00", 301, 5411, "Boston", "MA"),
+    (2, 102, 202, "50.00", "2026-11-29 10:00:00", 301, 5411, "Boston", "MA"),
+    (3, 101, 201, "-25.00", "2026-11-30 10:00:00", 301, 5411, "Boston", "MA"),
+    (4, 102, 202, "25.00", "2026-11-30 10:00:00", 301, 5411, "Boston", "MA"),
 )
 VALIDATION_ROWS = 1000
 VALIDATION_DIR = Path(__file__).resolve().parents[2] / "data" / "scenarios" / "airflow_validation"

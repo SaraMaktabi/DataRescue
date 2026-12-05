@@ -61,7 +61,7 @@ class AirflowValidationTests(unittest.TestCase):
                 context = {"run_id": f"manual__{case}", "params": {"validation_scenario": case}}
                 with prepare_source(context).open(encoding="utf-8", newline="") as stream:
                     reader = csv.DictReader(stream)
-                    self.assertEqual(reader.fieldnames, list(SILVER_COLUMNS))
+                    self.assertEqual(reader.fieldnames, [*SILVER_COLUMNS, "merchant_city", "merchant_state"])
                     rows_by_case[case] = list(reader)
 
         balanced = rows_by_case["gold_balanced"]
