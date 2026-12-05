@@ -19,9 +19,8 @@ from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
 from src.api.airflow_runs import attach_recovery_status, list_runs
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
 from src.pipeline.recovery import (
-    APPROVALS_DB, approve_recovery, list_recovery_approvals, mark_recovery_submitted, read_sandbox_validation,
+    APPROVALS_DB, approve_recovery, check_repair_evidence, list_recovery_approvals, mark_recovery_submitted, read_sandbox_validation,
 )
-from src.pipeline.silver.sandbox import repair_evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
@@ -258,7 +257,7 @@ def create_recovery(confirmation: RecoveryConfirmation) -> dict:
     incidents = ROOT / "data" / "incidents"
     try:
         sandbox = read_sandbox_validation(incidents, confirmation.sandbox_run_id)
-        repair_evidence(incidents, sandbox.source_run_id, True)
+        check_repair_evidence(incidents, sandbox)
         approval = approve_recovery(APPROVALS_DB, confirmation.sandbox_run_id, sandbox, approved_by)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

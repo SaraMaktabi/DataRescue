@@ -26,6 +26,14 @@ depuis Prevyn. Pour R1, ouvre le diagnostic, confirme le renommage dans le
 bac à sable et approuve la reprise une fois le correctif validé. Le suivi
 affiche la décision R7 et le statut de la reprise.
 
+Pour tester R1 sur des données reçues, importe
+[`transactions-r1-equilibrees.csv`](docs/examples/transactions-r1-equilibrees.csv)
+dans **Clôturer un fichier reçu**. Silver signale l’absence de `amount`. Dans
+le diagnostic, vérifie la proposition `transaction_amount` → `amount`, puis
+lance le bac à sable. Après validation des quatre lignes, approuve la reprise.
+La clôture doit réussir et publier les trois rapports Gold. Pour vérifier le
+blocage R7 sur la même entrée, importe une copie privée du dernier crédit.
+
 Démarre les services Airflow et renseigne `DATARESCUE_AIRFLOW_USER` et
 `DATARESCUE_AIRFLOW_PASSWORD` dans le fichier `.env` pour utiliser l’atelier.
 

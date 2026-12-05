@@ -148,7 +148,8 @@ with DAG(
             description=(
                 "off pour la clôture habituelle, nominal et missing_amount pour les tests Silver, "
                 "full_gold pour exporter un échantillon de la source, "
-                "gold_balanced et gold_mismatch pour tester la réconciliation de bout en bout."
+                "gold_balanced et gold_mismatch pour tester la réconciliation, "
+                "imported_csv pour traiter le fichier transmis par Prevyn."
             ),
         ),
     },

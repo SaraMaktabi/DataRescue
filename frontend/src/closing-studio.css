@@ -45,6 +45,10 @@
 .studio-grid { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); align-items: start; gap: 18px; }
 .studio-outcomes { display: grid; min-width: 0; gap: 14px; }
 .studio-panel p { color: var(--dim); line-height: 1.55; font-size: .88rem; }
+.studio-import form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 16px; }
+.studio-import label, .sandbox-launch label { display: grid; min-width: 0; gap: 6px; font-size: .84rem; font-weight: 750; }
+.studio-import label { flex: 1 1 245px; }
+.studio-import input[type="file"] { max-width: 100%; height: auto; padding: 8px; }
 .studio-panel p { overflow-wrap: anywhere; }
 .studio-meter { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; font-size: .75rem; color: var(--dim); }
 .studio-meter progress { width: 100%; min-width: 0; height: 8px; accent-color: var(--accent); }

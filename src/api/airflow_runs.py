@@ -8,7 +8,7 @@ from typing import Literal, TypeVar
 from pydantic import AwareDatetime, BaseModel, HttpUrl, ValidationError
 
 from src.pipeline.recovery import COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval
-from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SandboxValidation
+from src.pipeline.silver.sandbox import AMOUNT_ALIASES, SANDBOX_DAG_ID, SandboxValidation, amount_candidates
 from src.rules.reconciliation import diagnose_reconciliation
 from src.rules.schema_diagnosis import diagnose_schema
 
@@ -27,7 +27,7 @@ class RunKey(BaseModel):
     run_id: str
     task_id: str
     validation_scenario: Literal[
-        "nominal", "missing_amount", "full_gold", "gold_balanced", "gold_mismatch", "schema_recovery"
+        "nominal", "missing_amount", "full_gold", "gold_balanced", "gold_mismatch", "schema_recovery", "imported_csv"
     ] | None = None
 
     def key(self) -> tuple[str, str, str]:
@@ -90,6 +90,12 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
                                           result.collected_at if result else None) if value is not None]
         evidence = result.error.evidence if result and result.status == "failed" and result.error else None
         diagnosis = diagnose_reconciliation(evidence) or diagnose_schema(evidence)
+        if diagnosis and diagnosis["id"] == "R1":
+            candidates = amount_candidates(diagnosis, result.validation_scenario) if result else []
+            diagnosis["amount_candidates"] = candidates
+            diagnosis["suggested_amount_columns"] = [
+                column for column in candidates if column.lower() in AMOUNT_ALIASES
+            ]
         runs.append((max(timestamps), {
             "dag_id": dag_id, "run_id": run_id, "task_id": task_id,
             "source": SOURCES[dag_id],

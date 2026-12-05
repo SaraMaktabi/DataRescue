@@ -199,6 +199,13 @@ La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
 3. Une fois le correctif validé, consulte le nombre de lignes traitées, les
    contrôles qualité et la version Delta Bronze dans le suivi.
 
+Pour traiter un fichier reçu, utilise **Clôturer un fichier reçu** avec le CSV
+[d’exemple équilibré](examples/transactions-r1-equilibrees.csv). Prevyn propose
+`transaction_amount` → `amount` à partir des noms observés. Si plusieurs noms
+de montant sont reconnus, choisis explicitement la colonne. Pour un import,
+le bac à sable refuse les montants manquants, non convertibles ou non finis et
+exige que toutes les transactions passent en Silver.
+
 Le test lit une version précise de la table Bronze isolée de l’incident, applique
 `amount_renamed` → `amount` et exécute les mêmes transformations et contrôles
 Silver que la clôture. Le résultat Delta est écrit sous
@@ -234,6 +241,6 @@ et la clôture.
 Le journal d’approbation se trouve dans
 `data/scenarios/airflow_recovery/approvals.sqlite`. La copie Bronze,
 les sorties Delta et les rapports sont séparés par run sous
-`data/scenarios/airflow_recovery/<dossier-du-run>/`. La reprise prend en charge
-le scénario R1 isolé `missing_amount`, en conservant le run d’origine comme
-trace de l’incident.
+`data/scenarios/airflow_recovery/<dossier-du-run>/`. La reprise utilise la
+version Bronze et la correspondance de colonnes approuvées. Elle prend en
+charge le scénario `missing_amount` et les incidents R1 issus d’un CSV importé.

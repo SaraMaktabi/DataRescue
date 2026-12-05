@@ -103,5 +103,11 @@ def require_recovery_approval(database: Path, incidents: Path, run_id: str) -> R
         raise ValueError("Approbation humaine introuvable pour cette reprise.")
     if read_sandbox_validation(incidents, approval.sandbox_run_id) != approval.sandbox:
         raise ValueError("Le résultat du bac à sable a changé depuis l’approbation.")
-    repair_evidence(incidents, approval.sandbox.source_run_id, True)
+    check_repair_evidence(incidents, approval.sandbox)
     return approval
+
+
+def check_repair_evidence(incidents: Path, sandbox: SandboxValidation) -> None:
+    diagnosis = repair_evidence(incidents, sandbox.source_run_id, True, sandbox.source_column)
+    if diagnosis["source_scenario"] != sandbox.source_scenario:
+        raise ValueError("La source de l’incident a changé depuis la validation.")

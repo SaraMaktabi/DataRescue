@@ -19,7 +19,6 @@ function RunBadge({ row }: { row: Execution }) {
 }
 
 function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diagnosis }) {
-  const sandboxLink = diagnosis.id === 'R1' && row.source === 'pipeline' && row.validation_scenario === 'missing_amount'
   return <section className="detail-section" aria-labelledby="diagnosis-heading">
     <h3 id="diagnosis-heading">{diagnosis.id} · {diagnosis.label}</h3>
     <p>{diagnosis.probable_cause}</p>
@@ -43,7 +42,9 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
       <div><dt>Action proposée</dt><dd>{diagnosis.proposed_action}</dd></div>
       <div><dt>Validation</dt><dd>{diagnosis.validation}</dd></div>
     </dl>
-    {sandboxLink && <SandboxLaunch sourceRunId={row.run_id} />}
+    {diagnosis.id === 'R1' && !!diagnosis.amount_candidates?.length &&
+      <SandboxLaunch sourceRunId={row.run_id} candidates={diagnosis.amount_candidates}
+        suggestions={diagnosis.suggested_amount_columns ?? []} />}
   </section>
 }
 

@@ -7,14 +7,16 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import
 from src.pipeline.recovery import RECOVERY_DAG_ID
 from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, repair_evidence
-from src.pipeline.validation import RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
+from src.pipeline.validation import IMPORTED_SCENARIO, RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
 
 ROOT = Path(__file__).resolve().parents[2]
 CLOSING_DAG_ID = "datarescue_daily_close"
@@ -34,10 +36,11 @@ class SandboxLaunch(BaseModel):
     request_id: UUID
     source_run_id: str = Field(min_length=1, max_length=250)
     confirm_mapping: Literal[True]
+    source_column: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 def launch(kind: RunKind, request_id: UUID, conf: dict) -> dict:
-    run_id = f"prevyn_{kind}_{request_id.hex}"
+    run_id = imported_run_id(request_id) if conf.get("validation_scenario") == IMPORTED_SCENARIO else f"prevyn_{kind}_{request_id.hex}"
     try:
         submit_run(ROOT, DAGS[kind], run_id, conf)
     except AirflowUnavailable as exc:
@@ -45,20 +48,43 @@ def launch(kind: RunKind, request_id: UUID, conf: dict) -> dict:
     return {"run_id": run_id}
 
 
+def imported_run_id(request_id: UUID) -> str:
+    return f"prevyn_import_{request_id.hex}"
+
+
 @router.post("/closings", status_code=202)
 def launch_closing(request: ClosingLaunch) -> dict:
     return launch("closing", request.request_id, {"validation_scenario": request.scenario})
 
 
+@router.post("/closings/import/{request_id}", status_code=202)
+async def launch_import(request_id: UUID, request: Request) -> dict:
+    if request.headers.get("content-type", "").split(";")[0].lower() != "text/csv":
+        raise HTTPException(415, "Importe un fichier CSV.")
+    contents = bytearray()
+    async for chunk in request.stream():
+        if len(contents) + len(chunk) > MAX_CSV_BYTES:
+            raise HTTPException(413, "Le fichier CSV dépasse la limite de 5 Mio.")
+        contents.extend(chunk)
+    try:
+        await run_in_threadpool(store_import, imported_run_id(request_id), bytes(contents))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await run_in_threadpool(launch, "closing", request_id, {"validation_scenario": IMPORTED_SCENARIO})
+
+
 @router.post("/sandboxes", status_code=202)
 def launch_sandbox(request: SandboxLaunch) -> dict:
     try:
-        repair_evidence(ROOT / "data" / "incidents", request.source_run_id, request.confirm_mapping)
+        diagnosis = repair_evidence(
+            ROOT / "data" / "incidents", request.source_run_id, request.confirm_mapping, request.source_column,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return launch("sandbox", request.request_id, {
         "source_run_id": request.source_run_id,
         "confirm_mapping": True,
+        "source_column": diagnosis["source_column"],
     })
 
 

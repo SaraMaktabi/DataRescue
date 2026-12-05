@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react'
 import { airflowPost, operationHref } from './airflow'
 
-export default function SandboxLaunch({ sourceRunId }: { sourceRunId: string }) {
+export default function SandboxLaunch({ sourceRunId, candidates, suggestions }: {
+  sourceRunId: string; candidates: string[]; suggestions: string[]
+}) {
   const requestId = useRef<string>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState(suggestions.length === 1 ? suggestions[0] : '')
 
   async function launch() {
     requestId.current ??= crypto.randomUUID()
@@ -12,7 +15,7 @@ export default function SandboxLaunch({ sourceRunId }: { sourceRunId: string }) 
     setError('')
     try {
       const { run_id } = await airflowPost('sandboxes', {
-        request_id: requestId.current, source_run_id: sourceRunId, confirm_mapping: true,
+        request_id: requestId.current, source_run_id: sourceRunId, confirm_mapping: true, source_column: selected,
       })
       window.location.hash = operationHref('sandbox', run_id)
     } catch (failure) {
@@ -23,8 +26,20 @@ export default function SandboxLaunch({ sourceRunId }: { sourceRunId: string }) 
   }
 
   return <div className="sandbox-launch">
-    <p>Confirmer le renommage <code>amount_renamed</code> → <code>amount</code> sur une copie des données.</p>
-    <button className="button button-primary" onClick={() => void launch()} disabled={pending}>
+    <label>Colonne à renommer en <code>amount</code>
+      <select value={selected} disabled={pending} onChange={event => {
+        requestId.current = null
+        setSelected(event.target.value)
+        setError('')
+      }}>
+        <option value="">Choisir une colonne</option>
+        {candidates.map(column => <option key={column} value={column}>
+          {column}{suggestions.includes(column) ? ' (nom reconnu)' : ''}
+        </option>)}
+      </select>
+    </label>
+    {suggestions.length > 1 && <p>Plusieurs noms correspondent au montant. Vérifie la colonne auprès de la source.</p>}
+    <button className="button button-primary" onClick={() => void launch()} disabled={pending || !selected}>
       {pending ? 'Lancement…' : 'Valider en bac à sable'}
     </button>
     {error && <p className="notice notice-error" role="alert">{error}</p>}

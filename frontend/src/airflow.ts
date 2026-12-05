@@ -25,6 +25,8 @@ export type Diagnosis = {
   missing_columns: string[]
   expected_columns: string[]
   observed_columns: string[]
+  amount_candidates?: string[]
+  suggested_amount_columns?: string[]
 } | {
   id: 'R7'
   days: number
@@ -39,7 +41,7 @@ export type Execution = {
   run_id: string
   task_id: string
   source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'gold_balanced' | 'gold_mismatch' | 'schema_recovery' | null
+  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'gold_balanced' | 'gold_mismatch' | 'schema_recovery' | 'imported_csv' | null
   prediction: null | {
     scored_at: string
     status: 'scored' | 'unavailable'
@@ -93,6 +95,7 @@ export const scenarioNames = {
   gold_balanced: 'Validation · clôture équilibrée',
   gold_mismatch: 'Validation · clôture avec écart',
   schema_recovery: 'Correctif R1 approuvé',
+  imported_csv: 'Clôture sur CSV importé',
 }
 
 export const recoveryLabels: Record<Recovery['status'], string> = {

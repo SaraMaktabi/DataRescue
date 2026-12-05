@@ -12,7 +12,7 @@ from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID, repair_
 
 def validate_amount_mapping(params, run_id) -> dict:
     source_run_id = params["source_run_id"]
-    diagnosis = repair_evidence(INCIDENTS_DIR, source_run_id, params["confirm_mapping"])
+    diagnosis = repair_evidence(INCIDENTS_DIR, source_run_id, params["confirm_mapping"], params["source_column"])
     return validate_schema_repair(source_run_id, run_id, diagnosis).model_dump(mode="json")
 
 
@@ -31,7 +31,8 @@ with DAG(
     tags=["datarescue", "sandbox"],
     params={
         "source_run_id": Param("", type="string", maxLength=250, title="Identifiant du run Silver en échec"),
-        "confirm_mapping": Param(False, type="boolean", title="Confirmer amount_renamed vers amount"),
+        "confirm_mapping": Param(False, type="boolean", title="Confirmer le renommage vers amount"),
+        "source_column": Param(None, type=["null", "string"], maxLength=128, title="Colonne source du montant"),
     },
 ) as dag:
     PythonOperator(

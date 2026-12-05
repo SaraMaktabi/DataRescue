@@ -42,6 +42,50 @@ type Operation = {
   reconciliation: { days: number; non_reconciled: number } | null
 }
 
+function ImportPanel() {
+  const [file, setFile] = useState<File | null>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const requestId = useRef<string>(null)
+
+  async function launch() {
+    if (!file) return
+    requestId.current ??= crypto.randomUUID()
+    setPending(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/airflow/closings/import/${requestId.current}`, {
+        method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file,
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Le lancement a échoué.')
+      window.location.hash = operationHref('closing', result.run_id)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Impossible de lancer la clôture.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <section className="panel studio-panel studio-import" aria-labelledby="import-title">
+    <div><h2 id="import-title">Clôturer un fichier reçu</h2>
+      <p>Importe des transactions au format CSV UTF-8, séparées par des virgules. Limite de 5 Mio.</p></div>
+    <form onSubmit={event => { event.preventDefault(); void launch() }}>
+      <label>Fichier de transactions
+        <input type="file" accept=".csv,text/csv" required disabled={pending} onChange={event => {
+          requestId.current = null
+          setFile(event.target.files?.[0] ?? null)
+          setError('')
+        }} />
+      </label>
+      <button className="button button-primary" disabled={!file || pending}>
+        {pending ? 'Envoi…' : 'Importer et lancer →'}
+      </button>
+    </form>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+  </section>
+}
+
 function LaunchPanel({ rows }: { rows: Execution[] }) {
   const [selected, setSelected] = useState<Scenario>('gold_balanced')
   const [pending, setPending] = useState(false)
@@ -72,12 +116,13 @@ function LaunchPanel({ rows }: { rows: Execution[] }) {
     <section className="studio-hero">
       <div><p className="studio-kicker">Prevyn / Clôture bancaire</p>
         <h1>Atelier de clôture</h1>
-        <p>Lance un scénario isolé et suis son exécution, de la source au rapport Gold.</p>
+        <p>Traite un fichier reçu ou lance une démonstration, de la source au rapport Gold.</p>
       </div>
       <ol className="studio-route" aria-label="Parcours de clôture">
         <li>Bronze</li><li>Silver</li><li>Gold</li>
       </ol>
     </section>
+    <ImportPanel />
     <fieldset className="studio-scenarios" disabled={pending}>
       <legend>Choisir un scénario</legend>
       {(Object.keys(scenarios) as Scenario[]).map(key => <label key={key} className="studio-option">
@@ -148,6 +193,7 @@ function RunView({ kind, runId, rows, onRefresh }: {
 
   const runRows = rows.filter(row => operationKind(row.source) === kind && row.run_id === runId)
   const schema = runRows.find(row => row.diagnosis?.id === 'R1')
+  const schemaDiagnosis = schema?.diagnosis?.id === 'R1' ? schema.diagnosis : null
   const mismatch = runRows.find(row => row.diagnosis?.id === 'R7')
   const validation = runRows.find(row => row.result?.sandbox_validation)
   const evidence = validation?.result?.sandbox_validation
@@ -160,8 +206,8 @@ function RunView({ kind, runId, rows, onRefresh }: {
   const settled = tasks.filter(task => task.state &&
     ['success', 'failed', 'upstream_failed', 'skipped', 'removed'].includes(task.state)).length
   const reconciliation = run?.reconciliation ?? (mismatch?.diagnosis?.id === 'R7' ? mismatch.diagnosis : null)
-  const title = run?.scenario && Object.hasOwn(scenarios, run.scenario)
-    ? scenarios[run.scenario as Scenario].title : titles[kind]
+  const title = run?.scenario === 'imported_csv' ? scenarioNames.imported_csv :
+    run?.scenario && Object.hasOwn(scenarios, run.scenario) ? scenarios[run.scenario as Scenario].title : titles[kind]
 
   return <>
     <div className="studio-toolbar">
@@ -199,11 +245,13 @@ function RunView({ kind, runId, rows, onRefresh }: {
           {prediction.failure_score === null ? <p>Score indisponible pour cette exécution.</p> :
             <p><strong>{amount.format(prediction.failure_score)}</strong> · {prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}</p>}
         </section>}
-        {schema && <section className="panel studio-panel">
+        {schemaDiagnosis && <section className="panel studio-panel">
           <h2>R1 · Diagnostic de schéma</h2>
-          <p>{schema.diagnosis?.probable_cause}</p>
+          <p>{schemaDiagnosis.probable_cause}</p>
           {sandbox ? <a className="button button-secondary" href={operationHref('sandbox', sandbox.run_id)}>Voir le correctif validé →</a> :
-            schema.validation_scenario === 'missing_amount' && <SandboxLaunch sourceRunId={runId} />}
+            schemaDiagnosis.amount_candidates?.length ? <SandboxLaunch sourceRunId={runId}
+              candidates={schemaDiagnosis.amount_candidates} suggestions={schemaDiagnosis.suggested_amount_columns ?? []} /> :
+              <p>Aucun renommage de montant ne peut être proposé pour cet incident.</p>}
         </section>}
         {validation && evidence && <section className="panel studio-panel">
           <h2>Correctif validé</h2>

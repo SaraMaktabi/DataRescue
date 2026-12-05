@@ -31,7 +31,7 @@ def prepare_recovery(**context) -> dict:
 
     approval = require_recovery_approval(APPROVALS_DB, INCIDENTS_DIR, context["run_id"])
     evidence = approval.sandbox
-    source = str(repair_source(evidence.source_run_id))
+    source = str(repair_source(evidence.source_run_id, evidence.source_scenario))
     backup = str(pipeline_delta(context, "backup", "bronze", "transactions"))
     spark = get_spark("DAG-Recovery-Prepare")
     try:
@@ -39,9 +39,9 @@ def prepare_recovery(**context) -> dict:
         if source_version != evidence.bronze_version:
             raise ValueError("La table Bronze a changé depuis le bac à sable. Il faut valider le nouvel état.")
         bronze = spark.read.format("delta").option("versionAsOf", source_version).load(source).cache()
-        if bronze.count() != evidence.input_rows or ORIGINAL_COLUMN not in bronze.columns or EXPECTED_COLUMN in bronze.columns:
+        if bronze.count() != evidence.input_rows or evidence.source_column not in bronze.columns or EXPECTED_COLUMN in bronze.columns:
             raise ValueError("Les données Bronze diffèrent de celles validées en bac à sable.")
-        candidate = clean_transactions(bronze.withColumnRenamed(ORIGINAL_COLUMN, EXPECTED_COLUMN)).cache()
+        candidate = clean_transactions(bronze.withColumnRenamed(evidence.source_column, EXPECTED_COLUMN)).cache()
         if candidate.count() != evidence.validated_rows:
             raise ValueError("Le nettoyage ne reproduit pas le résultat validé en bac à sable.")
 
@@ -52,7 +52,8 @@ def prepare_recovery(**context) -> dict:
         backup_version = DeltaTable.forPath(spark, backup).history(1).select("version").first()[0]
         if spark.read.format("delta").option("versionAsOf", backup_version).load(backup).count() != evidence.input_rows:
             raise ValueError("La sauvegarde Bronze est incomplète.")
-        return {"backup_version": backup_version, "validated_rows": evidence.validated_rows}
+        return {"backup_version": backup_version, "validated_rows": evidence.validated_rows,
+                "source_column": evidence.source_column}
     finally:
         spark.stop()
 
@@ -70,7 +71,8 @@ def restart_silver(**context) -> dict:
     spark = get_spark("DAG-Recovery-Silver")
     try:
         bronze = spark.read.format("delta").option("versionAsOf", backup["backup_version"]).load(source)
-        silver = clean_transactions(bronze.withColumnRenamed(ORIGINAL_COLUMN, EXPECTED_COLUMN)).cache()
+        source_column = backup.get("source_column", ORIGINAL_COLUMN)
+        silver = clean_transactions(bronze.withColumnRenamed(source_column, EXPECTED_COLUMN)).cache()
         count = silver.count()
         if count != backup["validated_rows"]:
             raise ValueError("La reprise Silver diffère du résultat validé en bac à sable.")
