@@ -26,7 +26,9 @@ class RunKey(BaseModel):
     dag_id: str
     run_id: str
     task_id: str
-    validation_scenario: Literal["nominal", "missing_amount", "full_gold", "schema_recovery"] | None = None
+    validation_scenario: Literal[
+        "nominal", "missing_amount", "full_gold", "gold_balanced", "gold_mismatch", "schema_recovery"
+    ] | None = None
 
     def key(self) -> tuple[str, str, str]:
         return self.dag_id, self.run_id, self.task_id

@@ -38,7 +38,7 @@ export type Execution = {
   run_id: string
   task_id: string
   source: Source
-  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'schema_recovery' | null
+  validation_scenario: 'nominal' | 'missing_amount' | 'full_gold' | 'gold_balanced' | 'gold_mismatch' | 'schema_recovery' | null
   prediction: null | {
     scored_at: string
     status: 'scored' | 'unavailable'
@@ -89,6 +89,8 @@ export const scenarioNames = {
   nominal: 'Validation · cas normal',
   missing_amount: 'Validation · colonne renommée',
   full_gold: 'Validation · clôture jusqu’à Gold',
+  gold_balanced: 'Validation · clôture équilibrée',
+  gold_mismatch: 'Validation · clôture avec écart',
   schema_recovery: 'Correctif R1 approuvé',
 }
 

@@ -38,7 +38,7 @@ from src.pipeline.closing_tasks import (
     lineage_update, notify_completion, quality_check_transactions, report_export,
 )
 from src.pipeline.validation import (
-    VALIDATION_CASES, prepare_source,
+    GOLD_VALIDATION_CASES, VALIDATION_CASES, prepare_source,
     transaction_source, transaction_table, validation_case,
 )
 from src.prediction.airflow_score import predict_silver
@@ -127,7 +127,7 @@ def silver_clean(**context) -> dict:
 
 
 def continue_to_gold(**context) -> bool:
-    return validation_case(context) in (None, "full_gold")
+    return validation_case(context) in (None, *GOLD_VALIDATION_CASES)
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +145,11 @@ with DAG(
         "validation_scenario": Param(
             "off", type="string", enum=["off", *VALIDATION_CASES],
             title="Scénario de validation isolée",
-            description="off pour la clôture habituelle, nominal et missing_amount pour les tests Silver, full_gold pour valider jusqu’aux rapports.",
+            description=(
+                "off pour la clôture habituelle, nominal et missing_amount pour les tests Silver, "
+                "full_gold pour exporter un échantillon de la source, "
+                "gold_balanced et gold_mismatch pour tester la réconciliation de bout en bout."
+            ),
         ),
     },
     default_args={

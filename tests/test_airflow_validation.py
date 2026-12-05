@@ -1,10 +1,13 @@
 import csv
 import unittest
+from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from src.pipeline.validation import pipeline_delta, prepare_source, report_directory, transaction_table, validation_case
+from src.pipeline.silver.schema import SILVER_COLUMNS
 
 
 class AirflowValidationTests(unittest.TestCase):
@@ -46,3 +49,26 @@ class AirflowValidationTests(unittest.TestCase):
     def test_unknown_scenario_does_not_fall_back_to_regular_data(self):
         with self.assertRaises(ValueError):
             validation_case({"params": {"validation_scenario": "typo"}})
+
+    def test_reconciliation_scenarios_differ_by_one_credit(self):
+        rows_by_case = {}
+        with (
+            TemporaryDirectory() as directory,
+            patch("src.pipeline.validation.VALIDATION_DIR", Path(directory)),
+            patch("src.pipeline.validation.data_raw", side_effect=AssertionError("Source de test indépendante")),
+        ):
+            for case in ("gold_balanced", "gold_mismatch"):
+                context = {"run_id": f"manual__{case}", "params": {"validation_scenario": case}}
+                with prepare_source(context).open(encoding="utf-8", newline="") as stream:
+                    reader = csv.DictReader(stream)
+                    self.assertEqual(reader.fieldnames, list(SILVER_COLUMNS))
+                    rows_by_case[case] = list(reader)
+
+        balanced = rows_by_case["gold_balanced"]
+        mismatch = rows_by_case["gold_mismatch"]
+        self.assertEqual(mismatch, balanced[:-1])
+        for rows, expected in ((balanced, Decimal("0.00")), (mismatch, Decimal("-25.00"))):
+            totals = defaultdict(Decimal)
+            for row in rows:
+                totals[row["timestamp"][:10]] += Decimal(row["amount"])
+            self.assertEqual(totals, {"2026-11-29": Decimal("0.00"), "2026-11-30": expected})

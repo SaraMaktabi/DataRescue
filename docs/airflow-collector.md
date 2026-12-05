@@ -162,6 +162,21 @@ Un écart de réconciliation est renseigné dans le rapport via
 réessai et bloque `notify_completion`. Prevyn affiche **Reprise refusée** et
 **Revue humaine requise**, avec le nombre de jours concernés et jusqu'à dix écarts.
 
+### Vérifier R7 depuis les transactions
+
+Déclenche deux exécutions de `datarescue_daily_close` avec les paramètres suivants.
+Chaque exécution génère ses propres transactions et rapports dans le dossier
+isolé du run.
+
+| Paramètres | Résultat attendu |
+| --- | --- |
+| `{"validation_scenario":"gold_balanced"}` | Quatre transactions sur deux jours. Les deux journées sont réconciliées dans `reconciliation_check.csv` et `notify_completion` réussit. |
+| `{"validation_scenario":"gold_mismatch"}` | Le crédit de 25 du 30 novembre est retiré. Le rapport est exporté avec un écart de −25 pour cette journée. `check_recovery_allowed` échoue et bloque `notify_completion`. |
+
+Dans Prevyn, ouvre **Exécutions Airflow** et retrouve les runs par les libellés
+**Clôture équilibrée** et **Clôture avec écart**. Pour le second run, ouvre
+l'incident **R7 · Réconciliation** et vérifie le nombre de journées en écart.
+
 ### Démonstration rapide de R7
 
 Déclenche `datarescue_reconciliation_demo` avec

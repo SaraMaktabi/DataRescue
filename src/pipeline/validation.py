@@ -7,7 +7,18 @@ from pathlib import Path
 
 from src.pipeline.paths import data_delta, data_raw, data_reports
 
-VALIDATION_CASES = ("nominal", "missing_amount", "full_gold")
+RECONCILIATION_CASES = ("gold_balanced", "gold_mismatch")
+GOLD_VALIDATION_CASES = ("full_gold", *RECONCILIATION_CASES)
+VALIDATION_CASES = ("nominal", "missing_amount", *GOLD_VALIDATION_CASES)
+RECONCILIATION_COLUMNS = (
+    "transaction_id", "account_id", "card_id", "amount", "timestamp", "merchant_id", "mcc",
+)
+RECONCILIATION_ROWS = (
+    (1, 101, 201, "-50.00", "2026-11-29 10:00:00", 301, 5411),
+    (2, 102, 202, "50.00", "2026-11-29 10:00:00", 301, 5411),
+    (3, 101, 201, "-25.00", "2026-11-30 10:00:00", 301, 5411),
+    (4, 102, 202, "25.00", "2026-11-30 10:00:00", 301, 5411),
+)
 VALIDATION_ROWS = 1000
 VALIDATION_DIR = Path(__file__).resolve().parents[2] / "data" / "scenarios" / "airflow_validation"
 RECOVERY_SCENARIO = "schema_recovery"
@@ -55,23 +66,25 @@ def prepare_source(context: dict) -> Path:
     if not scenario:
         return target
 
-    source = data_raw("transactions.csv")
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".tmp")
     try:
-        with (
-            source.open(encoding="utf-8-sig", newline="") as original,
-            temporary.open("w", encoding="utf-8", newline="") as copy,
-        ):
-            reader = csv.reader(original)
-            columns = next(reader, [])
-            if "amount" not in columns or "amount_renamed" in columns:
-                raise ValueError("L'en-tête source ne permet pas de tester le renommage de amount.")
-            if scenario == "missing_amount":
-                columns[columns.index("amount")] = "amount_renamed"
+        with temporary.open("w", encoding="utf-8", newline="") as copy:
             writer = csv.writer(copy)
-            writer.writerow(columns)
-            writer.writerows(islice(reader, VALIDATION_ROWS))
+            if scenario in RECONCILIATION_CASES:
+                rows = RECONCILIATION_ROWS if scenario == "gold_balanced" else RECONCILIATION_ROWS[:-1]
+                writer.writerow(RECONCILIATION_COLUMNS)
+                writer.writerows(rows)
+            else:
+                with data_raw("transactions.csv").open(encoding="utf-8-sig", newline="") as original:
+                    reader = csv.reader(original)
+                    columns = next(reader, [])
+                    if "amount" not in columns or "amount_renamed" in columns:
+                        raise ValueError("L'en-tête source ne permet pas de tester le renommage de amount.")
+                    if scenario == "missing_amount":
+                        columns[columns.index("amount")] = "amount_renamed"
+                    writer.writerow(columns)
+                    writer.writerows(islice(reader, VALIDATION_ROWS))
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
