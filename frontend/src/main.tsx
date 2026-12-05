@@ -86,7 +86,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
         {updated && page === '#supervision' && <Overview rows={rows} />}
         {updated && page === '#reception' && <IncidentInbox rows={rows} onRefresh={refresh} />}
         {updated && page === '#incidents' && <IncidentDossiers rows={rows}
-          selected={new URLSearchParams(route.split('?')[1]).get('incident')} />}
+          selected={new URLSearchParams(route.split('?')[1]).get('incident')} onRefresh={refresh} />}
         {page === '#atelier-cloture' && <ClosingStudio rows={rows}
           filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
         {updated && page === '#airflow' && <AirflowExecutions key={route} rows={rows}

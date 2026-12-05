@@ -4,6 +4,7 @@ import {
   type Execution,
 } from './airflow'
 import { incidentWorkflow } from './incidentWorkflow'
+import IncidentAgent from './IncidentAgent'
 import './incident-dossiers.css'
 
 type Event = { title: string; detail?: string; at: string; tone?: 'success' | 'alert'; row?: Execution }
@@ -83,7 +84,9 @@ function exportDossier(origin: Execution, dossier: ReturnType<typeof buildDossie
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function IncidentDossiers({ rows, selected }: { rows: Execution[]; selected: string | null }) {
+export default function IncidentDossiers({ rows, selected, onRefresh }: {
+  rows: Execution[]; selected: string | null; onRefresh: () => void
+}) {
   const incidents = rows.filter(row => row.diagnosis)
   const origin = selected ? incidents.find(row => executionKey(row) === selected) : incidents[0]
   if (!origin?.diagnosis) return <p className="notice">{selected ? 'Dossier introuvable.' : 'Aucun incident enregistré.'}</p>
@@ -117,6 +120,9 @@ export default function IncidentDossiers({ rows, selected }: { rows: Execution[]
           <a className="text-link" href={kind ? operationHref(kind, origin.run_id) : executionsHref({ row: origin })}>Ouvrir l’exécution →</a>
         </div>
       </header>
+      {diagnosis.id === 'R1' && origin.source === 'pipeline' && origin.task_id === 'silver_clean' &&
+        (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount') &&
+        <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
       {diagnosis.id === 'R1' && <section className="panel dossier-section">
         <h3>Correction du schéma</h3>
         <div className="dossier-compare">

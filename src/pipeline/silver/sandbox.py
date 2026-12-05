@@ -51,11 +51,7 @@ def amount_candidates(diagnosis: dict, scenario: str | None) -> list[str]:
     ]
 
 
-def repair_evidence(incidents: Path, source_run_id: str, confirm_mapping: bool,
-                    source_column: str | None = None) -> dict:
-    if not source_run_id.strip() or confirm_mapping is not True:
-        raise ValueError("Indique le run Silver en échec et confirme le renommage dans le bac à sable.")
-
+def schema_repair_diagnosis(incidents: Path, source_run_id: str) -> dict:
     dag_id, task_id = "datarescue_daily_close", "silver_clean"
     record_path = run_record_path(incidents, dag_id, source_run_id, task_id)
     try:
@@ -78,12 +74,21 @@ def repair_evidence(incidents: Path, source_run_id: str, confirm_mapping: bool,
     diagnosis = diagnose_schema(error.get("evidence")) if isinstance(error, dict) else None
     if not diagnosis or diagnosis["missing_columns"] != [EXPECTED_COLUMN]:
         raise ValueError("Le diagnostic R1 doit identifier uniquement la colonne amount comme manquante.")
+    return {**diagnosis, "source_scenario": scenario}
+
+
+def repair_evidence(incidents: Path, source_run_id: str, confirm_mapping: bool,
+                    source_column: str | None = None) -> dict:
+    if not source_run_id.strip() or confirm_mapping is not True:
+        raise ValueError("Indique le run Silver en échec et confirme le renommage dans le bac à sable.")
+    diagnosis = schema_repair_diagnosis(incidents, source_run_id)
+    scenario = diagnosis["source_scenario"]
     candidates = amount_candidates(diagnosis, scenario)
     if source_column is None and scenario == "missing_amount":
         source_column = ORIGINAL_COLUMN
     if source_column not in candidates:
         raise ValueError("Choisis sans ambiguïté une colonne observée à renommer en amount.")
-    return {**diagnosis, "source_column": source_column, "source_scenario": scenario}
+    return {**diagnosis, "source_column": source_column}
 
 
 def repair_source(source_run_id: str, scenario: str = "missing_amount") -> Path:

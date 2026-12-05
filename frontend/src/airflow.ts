@@ -137,7 +137,7 @@ export function operationKind(source: Source): RunKind | null {
   return source === 'pipeline' ? 'closing' : source === 'demo' ? null : source
 }
 
-export async function airflowPost(path: string, body: object): Promise<{ run_id: string }> {
+export async function airflowPost<T = { run_id: string }>(path: string, body: object): Promise<T> {
   const response = await fetch(`/api/airflow/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

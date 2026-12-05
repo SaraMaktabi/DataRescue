@@ -42,6 +42,14 @@ lance le bac à sable. Après validation des quatre lignes, approuve la reprise.
 La clôture doit réussir et publier les trois rapports Gold. Pour vérifier le
 blocage R7 sur la même entrée, importe une copie privée du dernier crédit.
 
+Dans le dossier R1 d’un CSV importé, **Analyser avec l’agent** soumet uniquement
+les métadonnées de colonnes à Ollama. Une correspondance reconnue peut être
+proposée pour le bac à sable. Si plusieurs noms sont plausibles, choisis la
+colonne à confirmer. Le dossier suit la validation, l’approbation humaine et
+la décision R7. Démarre Ollama et installe le modèle local avec
+`ollama pull qwen2.5:0.5b`. La variable `PREVYN_AGENT_MODEL` permet de
+choisir un autre modèle dans l’environnement de FastAPI.
+
 Démarre les services Airflow et renseigne `DATARESCUE_AIRFLOW_USER` et
 `DATARESCUE_AIRFLOW_PASSWORD` dans le fichier `.env` pour utiliser l’atelier.
 

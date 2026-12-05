@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import { airflowPost, operationHref } from './airflow'
 
-export default function SandboxLaunch({ sourceRunId, candidates, suggestions }: {
-  sourceRunId: string; candidates: string[]; suggestions: string[]
+export default function SandboxLaunch({ sourceRunId, candidates, suggestions, onLaunched }: {
+  sourceRunId: string; candidates: string[]; suggestions: string[]; onLaunched?: (runId: string) => void
 }) {
   const requestId = useRef<string>(null)
   const [pending, setPending] = useState(false)
@@ -17,7 +17,8 @@ export default function SandboxLaunch({ sourceRunId, candidates, suggestions }: 
       const { run_id } = await airflowPost('sandboxes', {
         request_id: requestId.current, source_run_id: sourceRunId, confirm_mapping: true, source_column: selected,
       })
-      window.location.hash = operationHref('sandbox', run_id)
+      if (onLaunched) onLaunched(run_id)
+      else window.location.hash = operationHref('sandbox', run_id)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Impossible de lancer le bac à sable.')
     } finally {

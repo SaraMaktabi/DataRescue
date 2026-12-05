@@ -48,7 +48,9 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
   </section>
 }
 
-export function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () => void }) {
+export function RecoveryApproval({ row, onRefresh, onSubmitted }: {
+  row: Execution; onRefresh: () => void; onSubmitted?: (runId: string) => void
+}) {
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -68,7 +70,8 @@ export function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh
         sandbox_run_id: row.run_id, approved_by: approvedBy, confirmed: true,
       })
       setFeedback('Demande envoyée à Airflow.')
-      window.location.hash = operationHref('recovery', run_id)
+      if (onSubmitted) onSubmitted(run_id)
+      else window.location.hash = operationHref('recovery', run_id)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'La demande de reprise a échoué.')
     } finally {

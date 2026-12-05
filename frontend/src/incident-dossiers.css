@@ -26,6 +26,10 @@
 .dossier-compare strong { font-family: ui-monospace, monospace; font-size: .94rem; }
 .dossier-meta { padding-block: 4px; }
 .dossier-section summary { cursor: pointer; color: var(--accent); font-size: .84rem; font-weight: 750; }
+.dossier-agent > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.dossier-agent > header h3 { margin-bottom: 5px; }
+.agent-evidence { display: grid; gap: 5px; padding: 13px; background: #f8f3f5; border-radius: 10px; }
+.agent-evidence small { color: var(--dim); }
 .dossier-section details p { margin-top: 7px; }
 .dossier-timeline, .dossier-differences { list-style: none; margin: 0; padding: 0; }
 .dossier-timeline li { position: relative; padding: 0 0 17px 16px; margin-left: 5px; border-left: 1px solid var(--line); }

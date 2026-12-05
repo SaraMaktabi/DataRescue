@@ -13,9 +13,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.llm_agent.diagnosis import DiagnosisUnavailable
+from src.llm_agent.schema_assistant import plan_schema_repair
 from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import
 from src.pipeline.recovery import RECOVERY_DAG_ID
-from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, repair_evidence
+from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, repair_evidence, schema_repair_diagnosis
 from src.pipeline.validation import IMPORTED_SCENARIO, RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +39,22 @@ class SandboxLaunch(BaseModel):
     source_run_id: str = Field(min_length=1, max_length=250)
     confirm_mapping: Literal[True]
     source_column: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class AgentAnalysis(BaseModel):
+    source_run_id: str = Field(min_length=1, max_length=250)
+
+
+@router.post("/incidents/agent")
+def analyze_incident(request: AgentAnalysis) -> dict:
+    try:
+        diagnosis = schema_repair_diagnosis(ROOT / "data" / "incidents", request.source_run_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    try:
+        return plan_schema_repair(diagnosis)
+    except DiagnosisUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 def launch(kind: RunKind, request_id: UUID, conf: dict) -> dict:
