@@ -3,6 +3,7 @@ export const sourceNames = {
 }
 
 export type Source = keyof typeof sourceNames
+export type RunKind = 'closing' | 'sandbox' | 'recovery'
 export type StatusFilter = 'failed' | 'success' | 'approval' | 'refused' | 'completed'
 
 export type Recovery = {
@@ -112,6 +113,25 @@ export const number = new Intl.NumberFormat('fr-FR')
 
 export function executionKey(row: Execution) {
   return JSON.stringify([row.dag_id, row.run_id, row.task_id])
+}
+
+export function operationHref(kind: RunKind, runId: string) {
+  return `#atelier-cloture?${new URLSearchParams({ kind, run: runId })}`
+}
+
+export function operationKind(source: Source): RunKind | null {
+  return source === 'pipeline' ? 'closing' : source === 'demo' ? null : source
+}
+
+export async function airflowPost(path: string, body: object): Promise<{ run_id: string }> {
+  const response = await fetch(`/api/airflow/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : 'La demande a échoué.')
+  return data
 }
 
 export function executionsHref(

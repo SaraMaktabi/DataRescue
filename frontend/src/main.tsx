@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import AirflowExecutions from './AirflowExecutions'
+import ClosingStudio from './ClosingStudio'
 import { type Execution, date } from './airflow'
 import { Overview, Pipeline } from './Supervision'
 import './style.css'
 
 const pages = {
   '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suivez les prévisions, les incidents et les reprises de la clôture bancaire.' },
+  '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans Prevyn.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
@@ -20,11 +22,11 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
   const [revision, setRevision] = useState(0)
   const [updated, setUpdated] = useState<Date | null>(null)
 
-  function refresh() {
+  const refresh = useCallback(() => {
     setLoading(true)
     setError('')
     setRevision(value => value + 1)
-  }
+  }, [])
 
   useEffect(() => {
     const request = new AbortController()
@@ -66,7 +68,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
     </aside>
     <main id="dashboard-main" tabIndex={-1}>
       <div className="dashboard-content">
-        <header className="page-header">
+        {page !== '#atelier-cloture' && <header className="page-header">
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
           <div className="refresh-control">
             <button className="button button-secondary" onClick={refresh} disabled={loading}>
@@ -74,10 +76,12 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
             </button>
             {updated && <time dateTime={updated.toISOString()} title="Heure du Maroc">Mis à jour le {date.format(updated)}</time>}
           </div>
-        </header>
+        </header>}
         {error && <p className="notice notice-error" role="alert">{error}</p>}
-        {loading && !updated && <p className="notice" role="status">Chargement des résultats Airflow…</p>}
+        {loading && !updated && page !== '#atelier-cloture' && <p className="notice" role="status">Chargement des résultats Airflow…</p>}
         {updated && page === '#supervision' && <Overview rows={rows} />}
+        {page === '#atelier-cloture' && <ClosingStudio rows={rows}
+          filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
         {updated && page === '#airflow' && <AirflowExecutions key={route} rows={rows}
           filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
         {page === '#pipeline-cloture' && <Pipeline rows={rows} />}

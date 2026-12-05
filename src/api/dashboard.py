@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from src.api.airflow_operations import router as operations_router
 from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
 from src.api.airflow_runs import attach_recovery_status, list_runs
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
 EXPERIMENT = DATA / "xgb_detection"
 app = FastAPI(title="DataRescue")
+app.include_router(operations_router)
 
 SIMULATED_DIAGNOSES = {
     "memory_pressure": (

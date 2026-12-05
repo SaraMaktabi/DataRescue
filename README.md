@@ -20,6 +20,15 @@ Airflow** permet de chercher un run, de consulter son diagnostic et
 d’approuver une reprise validée. Les cas exécutés dans les DAG de démonstration
 sont accessibles avec la source **Démonstration**.
 
+L’[atelier de clôture](http://127.0.0.1:8000/#atelier-cloture) permet de lancer
+un scénario isolé, de suivre les tâches et de télécharger les rapports Gold
+depuis Prevyn. Pour R1, ouvre le diagnostic, confirme le renommage dans le
+bac à sable et approuve la reprise une fois le correctif validé. Le suivi
+affiche la décision R7 et le statut de la reprise.
+
+Démarre les services Airflow et renseigne `DATARESCUE_AIRFLOW_USER` et
+`DATARESCUE_AIRFLOW_PASSWORD` dans le fichier `.env` pour utiliser l’atelier.
+
 Les historiques synthétiques, l’évaluation des modèles et les explications
 SHAP calculées hors ligne servent aux expériences décrites dans le
 [guide de prédiction](src/prediction/README.md).

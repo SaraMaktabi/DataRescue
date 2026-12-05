@@ -1,0 +1,250 @@
+import { useEffect, useRef, useState } from 'react'
+import { RecoveryApproval } from './AirflowExecutions'
+import SandboxLaunch from './SandboxLaunch'
+import {
+  airflowPost, amount, executionsHref, operationHref, operationKind, scenarioNames, taskNames,
+  type Execution, type RunKind,
+} from './airflow'
+import './closing-studio.css'
+
+const scenarios = {
+  gold_balanced: { mark: '=', title: 'Clôture équilibrée', description: 'Vérifier le chemin complet jusqu’à la notification et aux rapports Gold.' },
+  missing_amount: { mark: '↻', title: 'Incident de schéma', description: 'Diagnostiquer R1, tester le correctif en bac à sable et approuver la reprise.' },
+  gold_mismatch: { mark: '≠', title: 'Écart de réconciliation', description: 'Vérifier l’export Gold et le blocage de la clôture par R7.' },
+}
+type Scenario = keyof typeof scenarios
+const titles = { closing: 'Clôture bancaire', sandbox: 'Validation en bac à sable', recovery: 'Reprise après approbation' }
+const reports = {
+  reconciliation_check: 'Réconciliation quotidienne',
+  daily_account_summary: 'Synthèse des comptes',
+  daily_merchant_summary: 'Synthèse des marchands',
+}
+const stateLabels: Record<string, string> = {
+  queued: 'En file', running: 'En cours', success: 'Réussi', failed: 'Échec',
+  scheduled: 'Planifié', up_for_retry: 'Nouvel essai prévu', upstream_failed: 'Bloqué',
+  skipped: 'Ignoré', deferred: 'En attente',
+}
+const taskOrder = [
+  'validate_schema_repair', 'prepare_recovery', 'extract_transactions', 'bronze_ingest',
+  'predict_silver_failure', 'silver_clean', 'quality_check_transactions', 'continue_to_gold',
+  'gold_daily_account_summary', 'gold_daily_merchant_summary', 'gold_reconciliation_check',
+  'lineage_update', 'report_export', 'check_recovery_allowed', 'notify_completion',
+]
+const recoveryOrder = [...taskOrder]
+recoveryOrder.splice(recoveryOrder.indexOf('check_recovery_allowed'), 1)
+recoveryOrder.splice(recoveryOrder.indexOf('lineage_update'), 0, 'check_recovery_allowed')
+type Operation = {
+  state: string
+  scenario: keyof typeof scenarioNames | null
+  source_run_id: string | null
+  tasks: { id: string; state: string | null }[]
+  reports: (keyof typeof reports)[]
+  reconciliation: { days: number; non_reconciled: number } | null
+}
+
+function LaunchPanel({ rows }: { rows: Execution[] }) {
+  const [selected, setSelected] = useState<Scenario>('gold_balanced')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const requestId = useRef<string>(null)
+  const seen = new Set<string>()
+  const recent = rows.filter(row => {
+    if (!operationKind(row.source) || seen.has(row.run_id)) return false
+    seen.add(row.run_id)
+    return true
+  }).slice(0, 5)
+
+  async function launch() {
+    requestId.current ??= crypto.randomUUID()
+    setPending(true)
+    setError('')
+    try {
+      const { run_id } = await airflowPost('closings', { request_id: requestId.current, scenario: selected })
+      window.location.hash = operationHref('closing', run_id)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Impossible de lancer la clôture.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <>
+    <section className="studio-hero">
+      <div><p className="studio-kicker">Prevyn / Clôture bancaire</p>
+        <h1>Atelier de clôture</h1>
+        <p>Lance un scénario isolé et suis son exécution, de la source au rapport Gold.</p>
+      </div>
+      <ol className="studio-route" aria-label="Parcours de clôture">
+        <li>Bronze</li><li>Silver</li><li>Gold</li>
+      </ol>
+    </section>
+    <fieldset className="studio-scenarios" disabled={pending}>
+      <legend>Choisir un scénario</legend>
+      {(Object.keys(scenarios) as Scenario[]).map(key => <label key={key} className="studio-option">
+        <input type="radio" name="scenario" checked={selected === key} onChange={() => {
+          requestId.current = null
+          setSelected(key)
+          setError('')
+        }} />
+        <span className={`studio-mark studio-mark-${key}`} aria-hidden="true">{scenarios[key].mark}</span>
+        <strong>{scenarios[key].title}</strong>
+        <span>{scenarios[key].description}</span>
+      </label>)}
+    </fieldset>
+    <div className="studio-launch">
+      <p>Les données et les rapports de test sont isolés par exécution.</p>
+      <button className="button button-primary" onClick={() => void launch()} disabled={pending}>
+        {pending ? 'Lancement…' : 'Lancer le scénario →'}
+      </button>
+    </div>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {recent.length > 0 && <section className="panel studio-recent">
+      <h2>Reprendre le suivi</h2>
+      <ul>{recent.map(row => <li key={row.run_id}>
+        <a href={operationHref(operationKind(row.source)!, row.run_id)}>
+          <span>{row.validation_scenario ? scenarioNames[row.validation_scenario] : titles[operationKind(row.source)!]}</span>
+          <code>{row.run_id}</code><span aria-hidden="true">→</span>
+        </a>
+      </li>)}</ul>
+    </section>}
+  </>
+}
+
+function TaskState({ state }: { state: string | null }) {
+  return <span className={`studio-state studio-state-${state ?? 'waiting'}`}>{state ? stateLabels[state] ?? state : 'À venir'}</span>
+}
+
+function RunView({ kind, runId, rows, onRefresh }: {
+  kind: RunKind; runId: string; rows: Execution[]; onRefresh: () => void
+}) {
+  const [run, setRun] = useState<Operation | null>(null)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const endpoint = `/api/airflow/operations/${kind}/${encodeURIComponent(runId)}`
+  useEffect(() => {
+    const request = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    let terminalReads = 0
+    async function load() {
+      try {
+        const response = await fetch(endpoint, { signal: request.signal })
+        const data = await response.json()
+        if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Suivi indisponible.')
+        if (request.signal.aborted) return
+        setRun(data)
+        setError('')
+        onRefresh()
+        // Give Airflow callbacks time to write incident and sandbox evidence.
+        if ((data.state === 'success' || data.state === 'failed') && ++terminalReads >= 3) return
+      } catch (failure) {
+        if (request.signal.aborted) return
+        setError(failure instanceof Error ? failure.message : 'Suivi indisponible.')
+      }
+      timer = setTimeout(() => void load(), 5000)
+    }
+    void load()
+    return () => { request.abort(); clearTimeout(timer) }
+  }, [endpoint, onRefresh, refreshKey])
+
+  const runRows = rows.filter(row => operationKind(row.source) === kind && row.run_id === runId)
+  const schema = runRows.find(row => row.diagnosis?.id === 'R1')
+  const mismatch = runRows.find(row => row.diagnosis?.id === 'R7')
+  const validation = runRows.find(row => row.result?.sandbox_validation)
+  const evidence = validation?.result?.sandbox_validation
+  const sandbox = rows.find(row => row.result?.sandbox_validation?.source_run_id === runId)
+  const failure = runRows.find(row => row.result?.status === 'failed' && row.result.error && !row.diagnosis)
+  const prediction = runRows.find(row => row.prediction)?.prediction
+  const origin = run?.source_run_id
+  const order = kind === 'recovery' ? recoveryOrder : taskOrder
+  const tasks = run?.tasks.slice().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) ?? []
+  const settled = tasks.filter(task => task.state &&
+    ['success', 'failed', 'upstream_failed', 'skipped', 'removed'].includes(task.state)).length
+  const reconciliation = run?.reconciliation ?? (mismatch?.diagnosis?.id === 'R7' ? mismatch.diagnosis : null)
+  const title = run?.scenario && Object.hasOwn(scenarios, run.scenario)
+    ? scenarios[run.scenario as Scenario].title : titles[kind]
+
+  return <>
+    <div className="studio-toolbar">
+      <a className="text-link studio-back" href="#atelier-cloture">← Choisir un scénario</a>
+      <button type="button" className="button button-secondary" onClick={() => setRefreshKey(key => key + 1)}>Actualiser le suivi</button>
+    </div>
+    <section className="studio-hero studio-hero-run">
+      <div><p className="studio-kicker">{titles[kind]}</p>
+        <h1>{title}</h1>
+        <code>{runId}</code>
+        {origin && <a className="studio-origin" href={operationHref('closing', origin)}>← Incident d’origine</a>}
+      </div>
+      <div className="studio-current" role="status">
+        {run?.state === 'failed' && reconciliation?.non_reconciled
+          ? <span className="studio-state studio-state-failed">Blocage R7</span>
+          : <TaskState state={run?.state ?? null} />}
+      </div>
+    </section>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {!run && !error && <p className="notice" role="status">Chargement du suivi Airflow…</p>}
+    {run && <div className="studio-grid">
+      <section className="panel studio-panel studio-progress">
+        <h2 id="studio-progress-title">Progression des tâches</h2>
+        {tasks.length ? <>
+          <div className="studio-meter"><progress value={settled} max={tasks.length} aria-labelledby="studio-progress-title" />
+            <span>{settled} / {tasks.length}</span>
+          </div>
+          <ol className="studio-tasks">{tasks.map(task => <li key={task.id}>
+          <span>{taskNames[task.id] ?? task.id}</span><TaskState state={task.state} />
+          </li>)}</ol></> : <p>Airflow prépare les tâches de cette exécution.</p>}
+      </section>
+      <div className="studio-outcomes">
+        {prediction && <section className="panel studio-panel">
+          <h2>Prévision avant Silver</h2>
+          {prediction.failure_score === null ? <p>Score indisponible pour cette exécution.</p> :
+            <p><strong>{amount.format(prediction.failure_score)}</strong> · {prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}</p>}
+        </section>}
+        {schema && <section className="panel studio-panel">
+          <h2>R1 · Diagnostic de schéma</h2>
+          <p>{schema.diagnosis?.probable_cause}</p>
+          {sandbox ? <a className="button button-secondary" href={operationHref('sandbox', sandbox.run_id)}>Voir le correctif validé →</a> :
+            schema.validation_scenario === 'missing_amount' && <SandboxLaunch sourceRunId={runId} />}
+        </section>}
+        {validation && evidence && <section className="panel studio-panel">
+          <h2>Correctif validé</h2>
+          <p><code>{evidence.source_column}</code> → <code>{evidence.target_column}</code></p>
+          <p><strong>{evidence.validated_rows} sur {evidence.input_rows}</strong> lignes Silver validées · Bronze v{evidence.bronze_version}</p>
+          <p>{evidence.duplicates} doublon(s) · {evidence.critical_nulls} valeur(s) critique(s) manquante(s)</p>
+          <RecoveryApproval row={validation} onRefresh={onRefresh} />
+        </section>}
+        {failure?.result?.error && <section className="panel studio-panel">
+          <h2>{taskNames[failure.task_id] ?? failure.task_id}</h2>
+          <p>{failure.result.error.message}</p>
+        </section>}
+        {kind !== 'sandbox' && <section className="panel studio-panel">
+          <h2>Réconciliation & rapports Gold</h2>
+          {reconciliation ? <div className={`studio-verdict ${reconciliation.non_reconciled ? 'studio-verdict-alert' : ''}`}>
+            <strong>{reconciliation.non_reconciled ? 'R7 · Revue humaine requise' : 'Journées réconciliées'}</strong>
+            <span>{reconciliation.non_reconciled} {reconciliation.non_reconciled > 1 ? 'jours' : 'jour'} en écart sur {reconciliation.days}</span>
+          </div> : <p>{run.state === 'failed' || run.state === 'success'
+            ? 'Aucun résultat de réconciliation pour cette exécution.'
+            : 'Le résultat de la réconciliation apparaîtra après le contrôle Gold.'}</p>}
+          {mismatch?.diagnosis?.id === 'R7' && <ul className="studio-differences">{mismatch.diagnosis.examples.map(item =>
+            <li key={item.date}><time dateTime={item.date}>{item.date}</time><strong>{amount.format(item.difference)}</strong></li>)}</ul>}
+          {run.reports.length > 0 && <ul className="studio-reports">{run.reports.map(report =>
+            <li key={report}><a href={`${endpoint}/reports/${report}`} download>
+              {reports[report]} <span>↓ CSV</span>
+            </a></li>)}</ul>}
+        </section>}
+        {runRows.length > 0 && <a className="text-link" href={executionsHref({ query: runId })}>Voir le détail des tâches et les logs →</a>}
+      </div>
+    </div>}
+  </>
+}
+
+export default function ClosingStudio({ rows, filters, onRefresh }: {
+  rows: Execution[]; filters: URLSearchParams; onRefresh: () => void
+}) {
+  const kind = filters.get('kind')
+  const runId = filters.get('run')
+  return <div className="studio">
+    {runId && (kind === 'closing' || kind === 'sandbox' || kind === 'recovery')
+      ? <RunView key={JSON.stringify([kind, runId])} kind={kind} runId={runId} rows={rows} onRefresh={onRefresh} />
+      : <LaunchPanel rows={rows} />}
+  </div>
+}

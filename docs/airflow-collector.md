@@ -190,20 +190,14 @@ La revue humaine est matérialisée dans le dossier d'incident et dans Prevyn.
 
 ### Valider le correctif R1 en bac à sable
 
-1. Dans Prevyn, filtre **Clôture bancaire**. Ouvre **R1 · Schéma** sur une ligne
-   `silver_clean` en échec du scénario **Validation · colonne renommée**. Copie
-   l’identifiant d’exécution affiché sous la tâche.
-2. Ouvre `datarescue_schema_repair_sandbox` dans Airflow depuis le lien du
-   diagnostic. Active le DAG, puis déclenche-le avec cette configuration en
-   remplaçant la valeur de `source_run_id` par l’identifiant copié.
-
-   ```json
-   {"source_run_id": "validation-missing_amount-…", "confirm_mapping": true}
-   ```
-
-3. Dans Prevyn, clique sur **Actualiser** et filtre **Bac à sable**. Sélectionne
-   **Validation du correctif R1** pour voir le lien des logs et le panneau
-   **Résultat des contrôles Silver**.
+1. Ouvre l’**Atelier de clôture** dans Prevyn et lance **Incident de schéma**.
+   Tu peux aussi ouvrir **R1 · Schéma** depuis une tâche `silver_clean` en
+   échec du scénario **Validation · colonne renommée** dans **Exécutions Airflow**.
+2. Vérifie le renommage proposé, puis clique sur **Valider en bac à sable**.
+   Prevyn déclenche `datarescue_schema_repair_sandbox` pour ce run et ouvre
+   automatiquement son suivi.
+3. Une fois le correctif validé, consulte le nombre de lignes traitées, les
+   contrôles qualité et la version Delta Bronze dans le suivi.
 
 Le test lit une version précise de la table Bronze isolée de l’incident, applique
 `amount_renamed` → `amount` et exécute les mêmes transformations et contrôles
@@ -213,20 +207,21 @@ reste disponible avec son échec et ses données d’origine.
 
 ### Approuver et suivre une reprise ciblée
 
-Active une fois le DAG `datarescue_schema_recovery` dans Airflow. Dans le `.env`
-local de Prevyn, renseigne `DATARESCUE_AIRFLOW_USER` et
-`DATARESCUE_AIRFLOW_PASSWORD` avec un compte Airflow qui peut déclencher ce DAG.
+Dans le `.env` local de Prevyn, renseigne `DATARESCUE_AIRFLOW_USER` et
+`DATARESCUE_AIRFLOW_PASSWORD` avec un compte Airflow qui peut déclencher
+les DAG de clôture, de bac à sable et de reprise, et activer ces DAG s’ils sont
+en pause.
 `DATARESCUE_AIRFLOW_URL` vaut `http://localhost:8080` par défaut. Ces
 identifiants sont utilisés côté serveur.
 
-1. Dans **Exécutions Airflow → Bac à sable**, sélectionne une correction validée,
-   puis vérifie le renommage dans **Résultat des contrôles Silver**.
+1. Dans le suivi de la validation, vérifie le renommage et les contrôles
+   Silver avant l’approbation.
 2. Saisis ton nom, puis clique sur **Approuver et relancer Silver**. Prevyn
    journalise ce nom déclaré, la date, le résultat approuvé et l’identifiant
    unique de la reprise pour cette version Bronze. Le nom saisi sert à l’audit
    local de la démo.
-3. Actualise Prevyn pour suivre le statut, ou ouvre **Suivre la reprise dans
-   Airflow**. Si l’envoi échoue, **Réessayer l’envoi vers Airflow** réutilise
+3. Prevyn ouvre le suivi de la reprise et actualise son statut pendant
+   l’exécution. Si l’envoi échoue, **Réessayer l’envoi vers Airflow** réutilise
    le même identifiant et l’approbation déjà enregistrée.
 
 Le DAG rejoue le contrôle de réconciliation sur la correction et la version

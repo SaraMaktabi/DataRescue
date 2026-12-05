@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   type Diagnosis, type Execution, type Source, type StatusFilter,
-  airflowUrl, amount, approvalCandidates, date, decisionLabel, executionKey, executionStatus, executionsHref,
+  amount, approvalCandidates, date, decisionLabel, executionKey, executionStatus, executionsHref,
   isCompletedRecovery, number, recordedAt, recoveryLabels, scenarioNames, score, sourceNames, taskNames,
+  airflowPost, operationHref, operationKind,
 } from './airflow'
+import SandboxLaunch from './SandboxLaunch'
 
 const statuses: Record<StatusFilter, string> = {
   failed: 'Échecs', success: 'Réussites', approval: 'À approuver', refused: 'Reprises refusées', completed: 'Reprises terminées',
@@ -41,13 +43,11 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
       <div><dt>Action proposée</dt><dd>{diagnosis.proposed_action}</dd></div>
       <div><dt>Validation</dt><dd>{diagnosis.validation}</dd></div>
     </dl>
-    {sandboxLink &&
-      <a className="text-link" href={airflowUrl('/dags/datarescue_schema_repair_sandbox/grid', row.result?.log_url)}
-        target="_blank" rel="noreferrer">Ouvrir le bac à sable dans Airflow <span aria-hidden="true">↗</span></a>}
+    {sandboxLink && <SandboxLaunch sourceRunId={row.run_id} />}
   </section>
 }
 
-function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () => void }) {
+export function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () => void }) {
   const [name, setName] = useState('')
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -63,16 +63,11 @@ function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () =>
     setError('')
     setFeedback('')
     try {
-      const response = await fetch('/api/airflow/recoveries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sandbox_run_id: row.run_id, approved_by: approvedBy, confirmed: true }),
+      const { run_id } = await airflowPost('recoveries', {
+        sandbox_run_id: row.run_id, approved_by: approvedBy, confirmed: true,
       })
-      if (!response.ok) {
-        const body: { detail?: string } | null = await response.json().catch(() => null)
-        throw new Error(typeof body?.detail === 'string' ? body.detail : 'La demande de reprise a échoué.')
-      }
       setFeedback('Demande envoyée à Airflow.')
+      window.location.hash = operationHref('recovery', run_id)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'La demande de reprise a échoué.')
     } finally {
@@ -88,9 +83,8 @@ function RecoveryApproval({ row, onRefresh }: { row: Execution; onRefresh: () =>
       <p>Approuvée par {recovery.approved_by} · {date.format(new Date(recovery.approved_at))}</p>
       {recovery.backup_created && <p>Copie Delta de Bronze vérifiée</p>}
       {recovery.status !== 'approved' &&
-        <a className="text-link" target="_blank" rel="noreferrer"
-          href={airflowUrl('/dags/datarescue_schema_recovery/grid?dag_run_id=' + encodeURIComponent(recovery.run_id), row.result?.log_url)}>
-          Suivre la reprise dans Airflow <span aria-hidden="true">↗</span>
+        <a className="text-link" href={operationHref('recovery', recovery.run_id)}>
+          Suivre la reprise dans Prevyn <span aria-hidden="true">→</span>
         </a>}
     </div>}
     {canSubmit && <form className="recovery-form" onSubmit={submit}>
@@ -132,6 +126,7 @@ function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execu
     entry.task_id === 'silver_clean')
   const timestamp = recordedAt(row)
   const scenario = row.validation_scenario && scenarioNames[row.validation_scenario]
+  const kind = operationKind(row.source)
 
   async function copyRunId() {
     try {
@@ -150,6 +145,7 @@ function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execu
       <h2 id="execution-title" tabIndex={-1}>{taskNames[row.task_id] ?? row.task_id}</h2>
       <div className="detail-actions">
         <RunBadge row={row} />
+        {kind && <a className="text-link" href={operationHref(kind, row.run_id)}>Suivre le run dans Prevyn →</a>}
         {row.result?.log_url && <a className="text-link" href={row.result.log_url}
           target="_blank" rel="noreferrer">Voir les logs <span aria-hidden="true">↗</span></a>}
       </div>
