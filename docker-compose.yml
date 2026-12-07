@@ -65,6 +65,7 @@ services:
     <<: *airflow-common
     command: scheduler
 
+
   spark:
     build:
       context: ./docker/spark

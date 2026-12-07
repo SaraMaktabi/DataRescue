@@ -28,6 +28,8 @@ from src.utils.logging import get_logger
 import sys
 from pathlib import Path
 
+
+
 # Ajoute /opt/airflow au chemin pour que Python trouve le package 'src'
 project_root = Path(__file__).parent.parent  # remonte de dags/ vers /opt/airflow
 if str(project_root) not in sys.path:
