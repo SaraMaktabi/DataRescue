@@ -1,10 +1,10 @@
 """Propose une action R1 à partir des métadonnées observées dans Airflow."""
 
-import os
 from typing import Literal
 
 from pydantic import BaseModel
 
+from src.agents.config import AGENT_MODEL
 from src.llm_agent.diagnosis import ask_ollama
 from src.pipeline.silver.sandbox import AMOUNT_ALIASES, EXPECTED_COLUMN, amount_candidates
 
@@ -27,7 +27,7 @@ def plan_duplicate_repair(diagnosis: dict) -> dict:
             'Reply JSON only. Example input exact copies, answer {"decision":"sandbox"}.'
         )},
         {"role": "user", "content": "Exact copies. Validate removal on a copy."},
-    ], max_tokens=32, model=os.getenv("PREVYN_AGENT_MODEL", "qwen2.5:0.5b"))
+    ], max_tokens=32, model=AGENT_MODEL)
     return {**diagnosis, "decision": assessment.decision, "model": model}
 
 
@@ -53,7 +53,7 @@ def plan_schema_repair(diagnosis: dict) -> dict:
             '{"decision":"sandbox","source_column":"txn_amount"}.'
         )},
         {"role": "user", "content": f"Missing column: amount. Only recognized candidate: {recognized[0]}."},
-    ], max_tokens=64, model=os.getenv("PREVYN_AGENT_MODEL", "qwen2.5:0.5b"))
+    ], max_tokens=64, model=AGENT_MODEL)
     if assessment.decision == "sandbox" and assessment.source_column == recognized[0]:
         return {**evidence, "decision": "sandbox", "source_column": recognized[0], "model": model}
     return {**evidence, "decision": "insufficient", "source_column": None, "model": model}

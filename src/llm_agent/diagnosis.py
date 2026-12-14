@@ -1,7 +1,6 @@
 """Analyse après exécution à partir d’indices vérifiés par le dashboard."""
 
 import json
-import os
 from typing import Literal, TypeVar
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -26,8 +25,8 @@ def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens
                model: str | None = None) -> tuple[AssessmentType, str]:
     # An explicit model remains supported for the existing assistants. New
     # agents use the single shared DATARESCUE_AGENT_MODEL setting.
-    model = model or os.getenv("OLLAMA_MODEL") or AGENT_MODEL
-    host = os.getenv("OLLAMA_HOST", OLLAMA_HOST).rstrip("/")
+    model = model or AGENT_MODEL
+    host = OLLAMA_HOST.rstrip("/")
     body = {
         "model": model,
         "stream": False,
