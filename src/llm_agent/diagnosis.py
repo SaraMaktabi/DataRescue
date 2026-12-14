@@ -8,6 +8,8 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel
 
+from src.agents.config import AGENT_MODEL, OLLAMA_HOST
+
 
 class Assessment(BaseModel):
     conclusion: Literal["supported", "undetermined"]
@@ -22,8 +24,10 @@ AssessmentType = TypeVar("AssessmentType", bound=BaseModel)
 
 def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens: int,
                model: str | None = None) -> tuple[AssessmentType, str]:
-    model = model or os.getenv("OLLAMA_MODEL", "qwen3.5:latest")
-    host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+    # An explicit model remains supported for the existing assistants. New
+    # agents use the single shared DATARESCUE_AGENT_MODEL setting.
+    model = model or os.getenv("OLLAMA_MODEL") or AGENT_MODEL
+    host = os.getenv("OLLAMA_HOST", OLLAMA_HOST).rstrip("/")
     body = {
         "model": model,
         "stream": False,
