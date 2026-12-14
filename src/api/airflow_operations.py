@@ -13,12 +13,13 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.agents.workflow import run_agents
 from src.llm_agent.diagnosis import DiagnosisUnavailable
 from src.llm_agent.schema_assistant import plan_duplicate_repair, plan_schema_repair
 from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import
 from src.pipeline.recovery import RECOVERY_DAG_ID
 from src.pipeline.silver.sandbox import (
-    SANDBOX_DAG_ID, duplicate_repair_diagnosis, repair_evidence, repair_plan, schema_repair_diagnosis,
+    SANDBOX_DAG_ID, duplicate_repair_diagnosis, incident_record, repair_evidence, repair_plan, schema_repair_diagnosis,
 )
 from src.pipeline.validation import IMPORTED_SCENARIO, RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
 
@@ -49,6 +50,10 @@ class AgentAnalysis(BaseModel):
     repair_kind: Literal["rename", "deduplicate"] = "rename"
 
 
+class AgentsAnalysis(BaseModel):
+    source_run_id: str = Field(min_length=1, max_length=250)
+
+
 @router.post("/incidents/agent")
 def analyze_incident(request: AgentAnalysis) -> dict:
     try:
@@ -59,6 +64,30 @@ def analyze_incident(request: AgentAnalysis) -> dict:
         raise HTTPException(409, str(exc)) from exc
     except DiagnosisUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/incidents/agents")
+def analyze_incident_with_agents(request: AgentsAnalysis) -> dict:
+    """Run the proposal-only Diagnosis/Supervisor/Recovery workflow."""
+    try:
+        record = incident_record(ROOT / "data" / "incidents", request.source_run_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Incident introuvable.") from exc
+
+    incident = {
+        key: record[key]
+        for key in ("dag_id", "run_id", "task_id", "status", "validation_scenario", "prediction", "diagnosis")
+        if key in record
+    }
+    error = record.get("error")
+    if error is not None:
+        incident["error"] = error.get("message", error) if isinstance(error, dict) else error
+        if isinstance(error, dict) and error.get("evidence") is not None:
+            incident["evidence"] = error["evidence"]
+    try:
+        return run_agents(incident)
+    except DiagnosisUnavailable as exc:
+        raise HTTPException(503, "Ollama ou le modèle configuré est indisponible.") from exc
     try:
         return plan_schema_repair(diagnosis)
     except DiagnosisUnavailable as exc:
