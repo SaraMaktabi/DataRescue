@@ -3,8 +3,9 @@ import {
   operationHref, operationKind, recoveryLabels, score, sourceNames, taskNames,
   type Execution,
 } from './airflow'
-import { incidentWorkflow } from './incidentWorkflow'
+import { incidentAction, incidentTitle, incidentWorkflow, isTestIncident } from './incidentWorkflow'
 import IncidentAgent from './IncidentAgent'
+import { HandoffPanel, TeamPanel } from './IncidentWorkspace'
 import MemoryForecast from './MemoryForecast'
 import './incident-dossiers.css'
 
@@ -87,6 +88,13 @@ function exportDossier(origin: Execution, dossier: ReturnType<typeof buildDossie
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+function showSection(id: string) {
+  const section = document.getElementById(id)
+  if (section instanceof HTMLDetailsElement) section.open = true
+  section?.scrollIntoView({ block: 'start' })
+  section?.focus({ preventScroll: true })
+}
+
 export default function IncidentDossiers({ rows, selected, onRefresh }: {
   rows: Execution[]; selected: string | null; onRefresh: () => void
 }) {
@@ -97,6 +105,14 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
   const dossier = buildDossier(origin, rows)
   const { evidence, recovery, reconciliation, stage, tone, events } = dossier
   const kind = operationKind(origin.source)
+  const action = incidentAction(origin, rows)
+  const incident = { dag_id: origin.dag_id, run_id: origin.run_id, task_id: origin.task_id }
+  const canAnalyze = (diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' &&
+    origin.task_id === 'silver_clean' &&
+    (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount')
+  const conflict = diagnosis.id === 'DUP' && diagnosis.conflicting_ids > 0
+  const actionSection = reconciliation || conflict ? 'recovery-decision' : canAnalyze && !recovery && !evidence ? 'repair-options'
+    : action.href === incidentHref(origin) ? 'technical-record' : null
 
   return <div className="dossier-layout">
     <nav className="panel dossier-list" aria-label="Dossiers enregistrés">
@@ -104,66 +120,100 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
       {incidents.map(row => {
         const timestamp = row.result?.ended_at ?? row.result?.collected_at
         return <a key={executionKey(row)} href={incidentHref(row)} aria-current={row === origin ? 'page' : undefined}>
-          <strong>{row.diagnosis?.id} · {row.diagnosis?.label}</strong>
-          <small>{sourceNames[row.source]}{timestamp && ` · ${date.format(new Date(timestamp))}`}</small>
-          <code title={row.run_id}>{row.run_id}</code>
+          <strong>{incidentTitle(row)}</strong>
+          <small>{isTestIncident(row) ? 'Scénario de test' : sourceNames[row.source]}
+            {timestamp && ` · ${date.format(new Date(timestamp))}`}</small>
+          {row.assignee && <span className="incident-owner">{row.assignee}</span>}
         </a>
       })}
     </nav>
     <article className="dossier-main">
       <header className="dossier-hero">
-        <span className={`dossier-status ${tone ? `dossier-${tone}` : ''}`}>{stage}</span>
-        <h2>{diagnosis.id} · {diagnosis.label}</h2>
+        <div className="dossier-context">
+          <span className={`dossier-status ${tone ? `dossier-${tone}` : ''}`}>{action.status}</span>
+          {isTestIncident(origin) && <span>Scénario de test</span>}
+          {origin.assignee && <span>{origin.assignee}</span>}
+        </div>
+        <h2>{incidentTitle(origin)}</h2>
         <p>{diagnosis.probable_cause}</p>
-        <code>{origin.run_id}</code>
-        <div className="dossier-actions">
-          <button type="button" className="button button-secondary" onClick={() => exportDossier(origin, dossier)}>
-            Exporter le dossier (JSON)
-          </button>
-          <a className="text-link" href={kind ? operationHref(kind, origin.run_id) : executionsHref({ row: origin })}>Ouvrir l’exécution →</a>
+        <div className="dossier-action">
+          <div><span>Prochaine action</span>
+            <p>{reconciliation ? 'Vérifie les écarts de totaux qui bloquent la clôture.'
+              : recovery?.status === 'completed' ? 'Les rapports Gold sont disponibles.'
+              : evidence ? 'Les résultats du test restent consultables dans le dossier.'
+              : diagnosis.proposed_action}</p>
+          </div>
+          {actionSection ? <button type="button" className="button" onClick={() => showSection(actionSection)}>
+            {actionSection === 'repair-options' ? 'Vérifier le correctif' : action.action} <span aria-hidden="true">↓</span>
+          </button> : <a className="button" href={action.href}>{action.action} <span aria-hidden="true">→</span></a>}
         </div>
       </header>
-      <MemoryForecast row={origin} />
-      {(diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' && origin.task_id === 'silver_clean' &&
-        (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount') &&
-        <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
-      {diagnosis.id === 'R1' && <section className="panel dossier-section">
-        <h3>Correction du schéma</h3>
-        <div className="dossier-compare">
-          <div><small>Avant</small><strong>{evidence?.source_column ?? (diagnosis.suggested_amount_columns?.length === 1
-            ? diagnosis.suggested_amount_columns[0] : 'Colonne à identifier')}</strong>
-            <p>Manquante dans le schéma reçu · {diagnosis.missing_columns.join(', ')}</p></div>
-          <div><small>{evidence ? 'Après validation' : 'Schéma attendu'}</small>
-            <strong>{evidence?.target_column ?? diagnosis.missing_columns.join(', ')}</strong>
-            <p>{evidence ? `${number.format(evidence.validated_rows)} lignes validées sur ${number.format(evidence.input_rows)}`
-              : 'En attente d’un correctif validé.'}</p></div>
-        </div>
-        {evidence && <p className="dossier-meta">
-          Bronze v{evidence.bronze_version} · {number.format(evidence.duplicates)} doublon · {number.format(evidence.critical_nulls)} valeur critique manquante
-        </p>}
-        <details><summary>Colonnes observées</summary><p>{diagnosis.observed_columns.join(', ') || 'Aucune'}</p></details>
+      {canAnalyze && !conflict && <ol className="panel incident-path" aria-label="Étapes du traitement">
+        <li data-state="done"><span>Diagnostic</span><small>Disponible</small></li>
+        <li data-state={evidence ? 'done' : 'current'}><span>Test sur une copie</span><small>{evidence ? 'Validé' : 'Correctif à vérifier'}</small></li>
+        <li data-state={recovery ? 'done' : evidence ? 'current' : 'waiting'}><span>Approbation</span><small>{recovery ? 'Enregistrée' : evidence ? 'À décider' : 'En attente'}</small></li>
+        <li data-state={reconciliation || recovery?.status === 'refused' ? 'blocked' : recovery?.status === 'completed' ? 'done' : recovery ? 'current' : 'waiting'}>
+          <span>Contrôle des totaux</span><small>{reconciliation || recovery?.status === 'refused' ? 'Écart détecté'
+            : recovery?.status === 'completed' ? 'Équilibrés' : 'En attente'}</small></li>
+      </ol>}
+      {canAnalyze && !conflict && <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
+      {conflict && !recovery && !reconciliation && <section id="recovery-decision" tabIndex={-1} className="panel dossier-section">
+        <h3>Transactions à vérifier</h3>
+        <p>{number.format(diagnosis.conflicting_ids)} identifiants sur {number.format(diagnosis.duplicate_ids)} désignent des transactions différentes.</p>
+        <p>Vérifie les écritures auprès de l’équipe source et consigne sa décision dans le suivi d’équipe.</p>
       </section>}
-      {(recovery || reconciliation?.id === 'R7') && <section className="panel dossier-section">
-        <h3>Décision de reprise</h3>
-        {recovery && <p>Approuvée par <strong>{recovery.approved_by}</strong> le {date.format(new Date(recovery.approved_at))}.</p>}
+      {(recovery || reconciliation?.id === 'R7') && <section id="recovery-decision" tabIndex={-1} className="panel dossier-section">
+        <h3>Contrôle des totaux et reprise</h3>
+        {recovery && <p>Reprise approuvée par <strong>{recovery.approved_by}</strong> le {date.format(new Date(recovery.approved_at))}.</p>}
         {reconciliation?.id === 'R7' ? <>
-          <p><strong>Revue humaine requise</strong> · {number.format(reconciliation.non_reconciled)} sur {number.format(reconciliation.days)} journées en écart.</p>
+          <p><strong>Revue humaine requise.</strong> {number.format(reconciliation.non_reconciled)}{' '}
+            {reconciliation.non_reconciled === 1 ? 'journée en écart' : 'journées en écart'} sur {number.format(reconciliation.days)}.</p>
           <ul className="dossier-differences">{reconciliation.examples.map(item => <li key={item.date}>
             <time dateTime={item.date}>{item.date}</time><strong>{amount.format(item.difference)}</strong>
           </li>)}</ul>
-        </> : recovery?.status === 'completed' && <p>La reprise a franchi R7, publié les rapports Gold et terminé la clôture.</p>}
+        </> : recovery?.status === 'completed' && <p>Les totaux sont équilibrés. La reprise a publié les rapports Gold et terminé la clôture.</p>}
         {recovery && recovery.status !== 'approved' && <a className="text-link" href={operationHref('recovery', recovery.run_id)}>
           Voir la reprise et ses rapports →
         </a>}
       </section>}
-      <section className="panel dossier-section">
-        <h3>Chronologie</h3>
-        <ol className="dossier-timeline">{events.map((event, index) => <li key={index} className={event.tone ? `dossier-${event.tone}` : ''}>
-          <div><strong>{event.title}</strong><time dateTime={event.at}>{date.format(new Date(event.at))}</time></div>
-          {event.detail && <p>{event.detail}</p>}
-          {event.row && <a className="text-link" href={executionsHref({ row: event.row })}>Ouvrir le détail de la tâche</a>}
-        </li>)}</ol>
-      </section>
+      <HandoffPanel key={`handoff-${executionKey(origin)}`} incident={incident} />
+      <TeamPanel key={`team-${executionKey(origin)}`} incident={incident} onRefresh={onRefresh} />
+      <details className="panel dossier-section dossier-technical" id="technical-record" tabIndex={-1}>
+        <summary>Détails techniques et chronologie</summary>
+        <div className="technical-content">
+          <p>{diagnosis.id} · {stage}</p>
+          <code>{origin.run_id}</code>
+          <div className="dossier-actions">
+            <button type="button" className="button button-secondary" onClick={() => exportDossier(origin, dossier)}>Exporter le dossier (JSON)</button>
+            <a className="text-link" href={kind ? operationHref(kind, origin.run_id) : executionsHref({ row: origin })}>Ouvrir l’exécution →</a>
+          </div>
+          <MemoryForecast row={origin} />
+          {diagnosis.id === 'R1' && <section className="panel dossier-section">
+            <h3>Correction du schéma</h3>
+            <div className="dossier-compare">
+              <div><small>Avant</small><strong>{evidence?.source_column ?? (diagnosis.suggested_amount_columns?.length === 1
+                ? diagnosis.suggested_amount_columns[0] : 'Colonne à identifier')}</strong>
+                <p>Manquante dans le schéma reçu · {diagnosis.missing_columns.join(', ')}</p></div>
+              <div><small>{evidence ? 'Après validation' : 'Schéma attendu'}</small>
+                <strong>{evidence?.target_column ?? diagnosis.missing_columns.join(', ')}</strong>
+                <p>{evidence ? `${number.format(evidence.validated_rows)} lignes validées sur ${number.format(evidence.input_rows)}`
+                  : 'En attente d’un correctif validé.'}</p></div>
+            </div>
+            {evidence && <p className="dossier-meta">
+              Bronze v{evidence.bronze_version} · {number.format(evidence.duplicates)} doublon · {number.format(evidence.critical_nulls)} valeur critique manquante
+            </p>}
+            <details><summary>Colonnes observées</summary><p>{diagnosis.observed_columns.join(', ') || 'Aucune'}</p></details>
+          </section>}
+          <section className="technical-timeline">
+            <h3>Chronologie</h3>
+            <ol className="dossier-timeline">{events.map((event, index) => <li key={index} className={event.tone ? `dossier-${event.tone}` : ''}>
+              <div><strong>{event.title}</strong><time dateTime={event.at}>{date.format(new Date(event.at))}</time></div>
+              {event.detail && <p>{event.detail}</p>}
+              {event.row && <a className="text-link" href={executionsHref({ row: event.row })}>Ouvrir le détail de la tâche</a>}
+            </li>)}</ol>
+          </section>
+        </div>
+      </details>
     </article>
   </div>
 }

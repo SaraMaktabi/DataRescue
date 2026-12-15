@@ -9,14 +9,13 @@ from pydantic import BaseModel, Field
 
 from src.collector.airflow_events import run_record_path
 from src.pipeline.imported_transactions import MERCHANT_COLUMNS
-from src.pipeline.silver.schema import SILVER_COLUMNS
+from src.pipeline.silver.schema import AMOUNT_ALIASES, SILVER_COLUMNS
 from src.pipeline.validation import IMPORTED_SCENARIO, transaction_table
 from src.rules.schema_diagnosis import diagnose_schema
 from src.rules.duplicates import diagnose_duplicates
 
 ORIGINAL_COLUMN = "amount_renamed"
 EXPECTED_COLUMN = "amount"
-AMOUNT_ALIASES = {"amount_renamed", "transaction_amount", "txn_amount", "montant", "montant_transaction"}
 SANDBOX_DAG_ID = "datarescue_schema_repair_sandbox"
 SANDBOX_TASK_ID = "validate_schema_repair"
 SANDBOX_DIR = Path(__file__).resolve().parents[3] / "data" / "scenarios" / "airflow_schema_repair"

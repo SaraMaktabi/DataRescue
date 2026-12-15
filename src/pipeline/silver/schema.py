@@ -1,5 +1,7 @@
 """Contrat des colonnes lues par le nettoyage Silver du DAG."""
 
+AMOUNT_ALIASES = {"amount_renamed", "transaction_amount", "txn_amount", "montant", "montant_transaction"}
+
 SILVER_COLUMNS = {
     "transaction_id": "long",
     "account_id": "long",
@@ -22,7 +24,6 @@ class SilverSchemaError(ValueError):
             "missing_columns": missing_columns,
             "case_sensitive": case_sensitive,
         }
-
 
 def validate_silver_schema(columns: list[str], *, case_sensitive: bool = True) -> None:
     observed = set(columns if case_sensitive else (column.lower() for column in columns))

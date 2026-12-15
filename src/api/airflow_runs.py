@@ -7,7 +7,9 @@ from typing import Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, HttpUrl, TypeAdapter, ValidationError
 
-from src.pipeline.recovery import COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval
+from src.pipeline.recovery import (
+    APPROVALS_DB, COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval, list_recovery_approvals,
+)
 from src.pipeline.silver.sandbox import AMOUNT_ALIASES, SANDBOX_DAG_ID, SandboxValidation, amount_candidates
 from src.rules.reconciliation import diagnose_reconciliation
 from src.rules.duplicates import diagnose_duplicates
@@ -173,3 +175,9 @@ def attach_recovery_status(rows: list[dict], approvals: dict[str, RecoveryApprov
         sandbox = result["sandbox_validation"] if row["dag_id"] == SANDBOX_DAG_ID and result else None
         if sandbox:
             row["recovery"] = status_by_source.get((sandbox["source_run_id"], sandbox["bronze_version"]))
+
+
+def collected_runs(root: Path, approvals_db: Path = APPROVALS_DB) -> list[dict]:
+    rows = list_runs(root / "data" / "airflow_predictions", root / "data" / "incidents")
+    attach_recovery_status(rows, list_recovery_approvals(approvals_db))
+    return rows

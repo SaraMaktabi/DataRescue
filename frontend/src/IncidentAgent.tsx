@@ -71,10 +71,10 @@ export default function IncidentAgent({ origin, rows, onRefresh }: {
     }
   }
 
-  return <section className="panel dossier-section dossier-agent" aria-labelledby="incident-agent-title">
+  return <section id="repair-options" tabIndex={-1} className="panel dossier-section dossier-agent" aria-labelledby="incident-agent-title">
     <header>
-      <div><h3 id="incident-agent-title">Agent IA · {duplicate ? 'Doublons' : 'Assistance R1'}</h3>
-        <p>Analyse les preuves enregistrées et propose une vérification sur une copie des données.</p></div>
+      <div><h3 id="incident-agent-title">{duplicate ? 'Vérifier les transactions en double' : 'Vérifier le correctif'}</h3>
+        <p>L’agent de diagnostic examine les indices et propose un test sur une copie.</p></div>
       <button className="button button-primary" type="button" onClick={() => void analyze()}
         disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec l’agent'}</button>
     </header>

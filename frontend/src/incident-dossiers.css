@@ -1,4 +1,4 @@
-.dossier-layout { display: grid; grid-template-columns: minmax(205px, .65fr) minmax(0, 2fr); align-items: start; gap: 18px; }
+.dossier-layout { display: grid; grid-template-columns: clamp(205px, 23%, 330px) minmax(0, 1fr); align-items: start; gap: 18px; }
 .dossier-list { max-height: 75vh; overflow-y: auto; padding: 16px; }
 .dossier-list h2, .dossier-section h3 { font-size: 1.05rem; }
 .dossier-list h2 { margin: 0 0 10px; }

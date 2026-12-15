@@ -7,14 +7,14 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from src.pipeline.silver.schema import SILVER_COLUMNS
+from src.pipeline.silver.schema import AMOUNT_ALIASES, SILVER_COLUMNS
 from src.pipeline.validation import IMPORTED_SCENARIO, transaction_source
 
 MAX_CSV_BYTES = 5 * 1024 * 1024
 MERCHANT_COLUMNS = {"merchant_city", "merchant_state"}
 
 
-def validate_csv(contents: bytes) -> None:
+def validate_csv(contents: bytes) -> dict:
     try:
         reader = csv.reader(io.StringIO(contents.decode("utf-8-sig"), newline=""), strict=True)
         columns = next(reader, [])
@@ -38,6 +38,14 @@ def validate_csv(contents: bytes) -> None:
             raise ValueError("Le CSV ne contient aucune transaction.")
     except (UnicodeDecodeError, csv.Error) as exc:
         raise ValueError("Le fichier doit être un CSV UTF-8 valide.") from exc
+    return {
+        "columns": columns,
+        "rows": rows,
+        "amount_columns": ["amount"] if "amount" in columns else [
+            column for column in columns if column.lower() in AMOUNT_ALIASES
+        ],
+        "amount_ready": "amount" in columns,
+    }
 
 
 def store_import(run_id: str, contents: bytes) -> None:

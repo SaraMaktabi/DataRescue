@@ -5,19 +5,26 @@ import AirflowExecutions from './AirflowExecutions'
 import ClosingStudio from './ClosingStudio'
 import IncidentDossiers from './IncidentDossiers'
 import IncidentInbox from './IncidentInbox'
-import { type Execution, date } from './airflow'
+import prevynSymbol from './assets/prevyn-symbol.png'
+import { type Execution, date, loadExecutions } from './airflow'
 import { Overview, Pipeline } from './Supervision'
 import './style.css'
+import './workbench.css'
+import './overview.css'
+import './filters.css'
 
 const pages = {
-  '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suivez les prévisions, les incidents et les reprises de la clôture bancaire.' },
+  '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suis les clôtures bancaires, les alertes et les reprises.' },
   '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans Prevyn.' },
-  '#reception': { title: 'Boîte de réception', subtitle: 'Retrouvez les incidents de clôture et leur prochaine action.' },
-  '#incidents': { title: 'Dossiers d’incident', subtitle: 'Consultez les preuves, les correctifs et les décisions enregistrées.' },
+  '#reception': { title: 'Boîte de réception', subtitle: 'Vérifie les incidents en attente et retrouve leur prochaine action.' },
+  '#incidents': { title: 'Dossiers d’incident', subtitle: 'Retrouve le diagnostic, le correctif et les échanges d’équipe.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
 type Page = keyof typeof pages
+const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents'] as const
+const technicalPages = ['#airflow', '#pipeline-cloture'] as const
+const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
 function Dashboard({ page, route }: { page: Page; route: string }) {
   const [rows, setRows] = useState<Execution[]>([])
@@ -36,12 +43,9 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
     const request = new AbortController()
     async function load() {
       try {
-        const response = await fetch('/api/airflow/executions', { signal: request.signal })
-        if (!response.ok) throw new Error('Airflow indisponible.')
-        const data: { executions: Execution[] } = await response.json()
+        const executions = await loadExecutions(request.signal)
         if (!request.signal.aborted) {
-          // The collector provides a log URL for Airflow results. Predictions can arrive before their results.
-          setRows(data.executions.filter(row => row.prediction || row.result?.log_url))
+          setRows(executions)
           setUpdated(new Date())
         }
       } catch {
@@ -60,13 +64,13 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
       document.getElementById('dashboard-main')?.focus()
     }}>Aller au contenu</a>
     <aside className="dashboard-sidebar">
-      <p className="sidebar-caption">Supervision</p>
-      <nav aria-label="Supervision">
-        {Object.entries(pages).map(([href, item]) =>
-          <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
-            {href === '#pipeline-cloture' ? 'Pipeline' : item.title}
-          </a>
-        )}
+      <a className="sidebar-brand" href="#supervision"><img src={prevynSymbol} alt="" width="32" height="25" /> Prevyn</a>
+      <nav aria-label="Navigation de Prevyn">
+        {primaryPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
+        <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
+          <summary>Outils techniques</summary>
+          {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
+        </details>
       </nav>
       <a className="sidebar-home" href="#accueil">Retour à l’accueil <span aria-hidden="true">↗</span></a>
     </aside>
@@ -75,9 +79,12 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
         {page !== '#atelier-cloture' && <header className="page-header">
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
           <div className="refresh-control">
-            <button className="button button-secondary" onClick={refresh} disabled={loading}>
-              <span aria-hidden="true">↻</span> {loading ? 'Actualisation…' : 'Actualiser'}
-            </button>
+            <div className="header-actions">
+              {page === '#supervision' && <a className="button button-primary" href="#atelier-cloture">Nouvelle clôture <span aria-hidden="true">→</span></a>}
+              <button className="button button-secondary" onClick={refresh} disabled={loading}>
+                <span aria-hidden="true">↻</span> {loading ? 'Actualisation…' : 'Actualiser'}
+              </button>
+            </div>
             {updated && <time dateTime={updated.toISOString()} title="Heure du Maroc">Mis à jour le {date.format(updated)}</time>}
           </div>
         </header>}
@@ -109,13 +116,13 @@ function App() {
   useEffect(() => {
     const navigate = () => {
       setRoute(window.location.hash)
-      if (window.location.hash !== '#pipeline') window.scrollTo(0, 0)
+      if (!landingSections.has(window.location.hash)) window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
   useEffect(() => {
-    if (route === '#pipeline') document.getElementById('pipeline')?.scrollIntoView()
+    if (landingSections.has(route)) document.getElementById(route.slice(1))?.scrollIntoView()
   }, [route])
   const page = pageFor(route)
   return page ? <Dashboard page={page} route={route} /> : <Landing />

@@ -1,88 +1,116 @@
+import { useEffect, useState, type CSSProperties } from 'react'
 import {
-  type Execution, amount, approvalCandidates, airflowUrl, date, decisionLabel, executionKey, executionsHref,
-  isCompletedRecovery, number, recordedAt, score, taskNames,
+  type Execution, approvalCandidates, airflowUrl, date, decisionLabel, executionKey, executionsHref,
+  incidentHref, isCompletedRecovery, number, score, taskNames,
 } from './airflow'
-
-function ActivityItem({ row, hint }: { row: Execution; hint: string }) {
-  const timestamp = recordedAt(row)
-  return <li>
-    <a className="activity-item" href={executionsHref({ row })}>
-      <span>
-        <strong>{row.diagnosis ? `${row.diagnosis.id} · ${row.diagnosis.label}` : (taskNames[row.task_id] ?? row.task_id)}</strong>
-        <small>{hint}</small>
-      </span>
-      {timestamp && <time dateTime={timestamp}>{date.format(new Date(timestamp))}</time>}
-      <span className="action-arrow" aria-hidden="true">↗</span>
-    </a>
-  </li>
-}
+import { inboxItems, incidentTitle, isTestIncident, loadActiveSandboxes, type ActiveSandbox } from './incidentWorkflow'
+import OverviewActivity from './OverviewActivity'
 
 export function Overview({ rows }: { rows: Execution[] }) {
+  const [activeSandboxes, setActiveSandboxes] = useState<ActiveSandbox[]>([])
+  useEffect(() => {
+    const request = new AbortController()
+    loadActiveSandboxes(request.signal).then(runs => {
+      if (!request.signal.aborted) setActiveSandboxes(runs)
+    }).catch(() => {
+      if (!request.signal.aborted) setActiveSandboxes([])
+    })
+    return () => request.abort()
+  }, [rows])
+
   const silver = rows.filter(row => row.source === 'pipeline' && row.task_id === 'silver_clean')
-  const failures = silver.filter(row => row.result?.status === 'failed')
+  const successful = silver.filter(row => row.result?.status === 'success').length
+  const failures = silver.filter(row => row.result?.status === 'failed').length
   const approvals = approvalCandidates(rows)
   const completed = rows.filter(isCompletedRecovery)
-  const incidents = rows.filter(row => row.source !== 'demo' && row.result?.status === 'failed').slice(0, 4)
+  const inbox = inboxItems(rows, activeSandboxes)
+  const incidents = inbox.filter(item => item.filter === 'todo')
+    .sort((first, second) => Number(isTestIncident(first.row)) - Number(isTestIncident(second.row)) ||
+      Number(second.status === 'Revue humaine requise') - Number(first.status === 'Revue humaine requise'))
+  const inReview = incidents.filter(item => item.status === 'Revue humaine requise').length
   const latestScore = silver.filter(row => row.prediction?.status === 'scored' && row.prediction.failure_score !== null)
     .sort((first, second) => Date.parse(second.prediction!.scored_at) - Date.parse(first.prediction!.scored_at))[0]
   const prediction = latestScore?.prediction
   const stats = [
-    { label: 'Tâches Silver suivies', value: silver.length, href: executionsHref({ source: 'pipeline', query: 'silver_clean' }), tone: 'neutral' },
-    { label: 'Échecs Silver', value: failures.length, href: executionsHref({ source: 'pipeline', status: 'failed', query: 'silver_clean' }), tone: 'rose' },
-    { label: 'Correctifs à approuver', value: approvals.length, href: executionsHref({ source: 'sandbox', status: 'approval' }), tone: 'amber' },
-    { label: 'Reprises terminées', value: completed.length, href: executionsHref({ source: 'recovery', status: 'completed' }), tone: 'mint' },
+    { label: 'Contrôles Silver terminés', value: successful + failures,
+      hint: `${number.format(successful)} réussis · ${number.format(failures)} en échec`,
+      href: executionsHref({ source: 'pipeline', query: 'silver_clean' }), tone: 'neutral' },
+    { label: 'Incidents à traiter', value: incidents.length, hint: `${number.format(inReview)} en revue humaine`,
+      href: '#reception', tone: 'rose' },
+    { label: 'Correctifs à approuver', value: approvals.length, hint: 'Testés sur une copie',
+      href: executionsHref({ source: 'sandbox', status: 'approval' }), tone: 'amber' },
+    { label: 'Reprises terminées', value: completed.length, hint: 'Clôture confirmée',
+      href: executionsHref({ source: 'recovery', status: 'completed' }), tone: 'mint' },
   ]
+  const distribution = [
+    { label: 'À traiter', count: incidents.length, status: 'todo' },
+    { label: 'En cours', count: inbox.filter(item => item.filter === 'active').length, status: 'active' },
+    { label: 'Résolus', count: inbox.filter(item => item.filter === 'done').length, status: 'done' },
+  ]
+  const toDoShare = inbox.length ? incidents.length / inbox.length * 100 : 0
+  const openShare = inbox.length ? (distribution[0].count + distribution[1].count) / inbox.length * 100 : 0
 
   return <div className="overview">
-    <div className="overview-top">
+    <div className="overview-metrics" role="group" aria-label="Indicateurs de suivi Airflow">
+      {stats.map(stat => <a className={`metric panel ${stat.tone}`} href={stat.href} key={stat.label}>
+        <span>{stat.label}</span>
+        <strong>{number.format(stat.value)}</strong>
+        <small>{stat.hint}</small>
+        <span className="action-arrow" aria-hidden="true">↗</span>
+      </a>)}
+    </div>
+    <div className="overview-primary">
       <section className="bank-card" aria-labelledby="latest-score-title">
         <div className="bank-card-top">
           <h2 id="latest-score-title">Dernière prévision Silver</h2>
-          <span className="bank-chip" aria-hidden="true" />
+          <span className="bank-wordmark" aria-hidden="true">Prevyn</span>
+        </div>
+        <div className="bank-card-hardware" aria-hidden="true">
+          <span className="bank-chip" /><span className="bank-contactless"><i /><i /><i /></span>
         </div>
         {prediction && prediction.failure_score !== null ? <>
           <div className="bank-score"><strong>{score.format(prediction.failure_score)}</strong><span>Score de risque</span></div>
           <div className="bank-card-bottom">
             <div>
-              <p>{decisionLabel(prediction.alert)}{prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</p>
-              <time dateTime={prediction.scored_at}>{date.format(new Date(prediction.scored_at))}</time>
+              <p className="bank-decision" data-alert={prediction.alert === true}>{decisionLabel(prediction.alert)}
+                {prediction.threshold !== null && ` · seuil ${score.format(prediction.threshold)}`}</p>
+              <time dateTime={prediction.scored_at}>{date.format(new Date(prediction.scored_at))}
+                {isTestIncident(latestScore) && ' · Scénario de test'}</time>
             </div>
             <a href={executionsHref({ row: latestScore })}>Voir la prévision <span aria-hidden="true">↗</span></a>
           </div>
-        </> : <p className="bank-empty">Aucune prévision Silver enregistrée pour la clôture bancaire.</p>}
+        </> : <p className="bank-empty">La prévision s’affichera après le premier calcul du score de risque.</p>}
       </section>
-      <div className="overview-metrics" aria-label="Indicateurs de suivi Airflow">
-        {stats.map(stat => <a className={`metric panel ${stat.tone}`} href={stat.href} key={stat.label}>
-          <span>{stat.label}</span>
-          <strong>{number.format(stat.value)}</strong>
-          <span className="action-arrow" aria-hidden="true">↗</span>
-        </a>)}
-      </div>
+      <OverviewActivity rows={silver} />
     </div>
 
-    <div className="overview-lists">
-      <section className="panel activity-panel" aria-labelledby="approvals-title">
-        <header className="section-heading"><h2 id="approvals-title">Approbations à traiter</h2>
-          {approvals.length > 0 && <a className="text-link" href={executionsHref({ source: 'sandbox', status: 'approval' })}>Tout voir</a>}
+    <div className="overview-secondary">
+      <section className="panel overview-panel work-queue" aria-labelledby="work-queue-title">
+        <header className="section-heading"><h2 id="work-queue-title">Incidents prioritaires</h2>
+          <a className="text-link" href="#reception">Boîte de réception <span aria-hidden="true">↗</span></a>
         </header>
-        {approvals.length ? <ul>{approvals.slice(0, 4).map(row => {
-          const validation = row.result!.sandbox_validation!
-          return <ActivityItem key={executionKey(row)} row={row}
-            hint={validation.repair_kind === 'deduplicate'
-              ? `${number.format(validation.removed_rows ?? 0)} copie(s) retirée(s) · ${number.format(validation.validated_rows)} lignes validées`
-              : `${validation.source_column} → ${validation.target_column} · ${number.format(validation.validated_rows)} lignes`} />
-        })}</ul> : <p className="empty-copy">Aucun correctif en attente d’approbation.</p>}
+        {incidents.length ? <ul>{incidents.slice(0, 4).map(({ row, at, status, action, href }) => <li key={executionKey(row)}>
+          <div>
+            <a className="queue-title" href={incidentHref(row)}>{incidentTitle(row)}</a>
+            <small>{status}{isTestIncident(row) && ' · Scénario de test'}{row.assignee && ` · ${row.assignee}`}
+              {at && ` · ${date.format(new Date(at))}`}</small>
+          </div>
+          <a className="button button-secondary" href={href}>{action} <span aria-hidden="true">→</span></a>
+        </li>)}</ul> : <p className="overview-empty">Aucun incident en attente d’une action.</p>}
       </section>
-      <section className="panel activity-panel" aria-labelledby="incidents-title">
-        <header className="section-heading"><h2 id="incidents-title">Incidents récents</h2>
-          <a className="text-link" href="#reception">Boîte de réception →</a>
-        </header>
-        {incidents.length ? <ul>{incidents.map(row => {
-          const difference = row.diagnosis?.id === 'R7' ? row.diagnosis.examples[0]?.difference : undefined
-          const task = taskNames[row.task_id] ?? row.task_id
-          return <ActivityItem key={executionKey(row)} row={row} hint={difference === undefined
-            ? (row.result?.error?.message ?? task) : `${task} · Écart de ${amount.format(difference)}`} />
-        })}</ul> : <p className="empty-copy">Aucun incident enregistré dans le suivi de clôture.</p>}
+      <section className="panel overview-panel overview-distribution" aria-labelledby="incident-distribution-title">
+        <header className="section-heading"><h2 id="incident-distribution-title">État des incidents</h2></header>
+        <div className="overview-distribution-body">
+          <div className="incident-ring" data-empty={inbox.length === 0} aria-hidden="true"
+            style={{ '--todo-share': `${toDoShare}%`, '--open-share': `${openShare}%` } as CSSProperties}>
+            <div><strong>{number.format(inbox.length)}</strong><span>Dossiers</span></div>
+          </div>
+          <ul className="distribution-legend" aria-label={`${number.format(inbox.length)} dossiers au total`}>
+            {distribution.map(item => <li key={item.status} data-status={item.status}>
+              <span>{item.label}</span><strong>{number.format(item.count)}</strong>
+            </li>)}
+          </ul>
+        </div>
       </section>
     </div>
   </div>

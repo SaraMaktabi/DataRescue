@@ -3,7 +3,7 @@ import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
 import MemoryForecast from './MemoryForecast'
 import {
-  airflowPost, amount, executionsHref, incidentHref, operationHref, operationKind, sandboxOrigin, scenarioNames, taskNames,
+  airflowPost, amount, executionsHref, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames, taskNames,
   type Execution, type RunKind,
 } from './airflow'
 import './closing-studio.css'
@@ -44,15 +44,59 @@ type Operation = {
   reports: (keyof typeof reports)[]
   reconciliation: { days: number; non_reconciled: number } | null
 }
+type CsvPreview = { columns: string[]; rows: number; amount_columns: string[]; amount_ready: boolean }
+const maxCsvBytes = 5 * 1024 * 1024
 
 function ImportPanel() {
   const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<CsvPreview | null>(null)
+  const [checking, setChecking] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const dragDepth = useRef(0)
   const requestId = useRef<string>(null)
 
-  async function launch() {
+  function selectFiles(files: File[]) {
+    const selected = files[0]
+    let message = ''
+    if (files.length > 1) message = 'Dépose un seul fichier à la fois.'
+    else if (selected && !selected.name.toLowerCase().endsWith('.csv') && selected.type !== 'text/csv') {
+      message = 'Choisis un fichier au format CSV.'
+    } else if (selected && selected.size > maxCsvBytes) {
+      message = 'Le fichier CSV dépasse la limite de 5 Mio.'
+    }
+    requestId.current = null
+    setPreview(null)
+    setError(message)
+    setFile(message ? null : selected ?? null)
+    setChecking(Boolean(selected && !message))
+  }
+
+  useEffect(() => {
     if (!file) return
+    const request = new AbortController()
+    async function inspect(file: File) {
+      try {
+        const response = await fetch('/api/airflow/closings/import/preview', {
+          method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file, signal: request.signal,
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Impossible de vérifier le fichier.')
+        if (!request.signal.aborted) setPreview(result)
+      } catch (failure) {
+        if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : 'Impossible de vérifier le fichier.')
+      } finally {
+        if (!request.signal.aborted) setChecking(false)
+      }
+    }
+    void inspect(file)
+    return () => request.abort()
+  }, [file])
+
+  async function launch() {
+    if (!file || !preview || pending) return
     requestId.current ??= crypto.randomUUID()
     setPending(true)
     setError('')
@@ -71,25 +115,81 @@ function ImportPanel() {
   }
 
   return <section className="panel studio-panel studio-import" aria-labelledby="import-title">
-    <div><h2 id="import-title">Clôturer un fichier reçu</h2>
-      <p>Importe des transactions au format CSV UTF-8, séparées par des virgules. Limite de 5 Mio.</p></div>
-    <form onSubmit={event => { event.preventDefault(); void launch() }}>
-      <label>Fichier de transactions
-        <input type="file" accept=".csv,text/csv" required disabled={pending} onChange={event => {
-          requestId.current = null
-          setFile(event.target.files?.[0] ?? null)
-          setError('')
-        }} />
-      </label>
-      <button className="button button-primary" disabled={!file || pending}>
-        {pending ? 'Envoi…' : 'Importer et lancer →'}
-      </button>
+    <header className="import-header">
+      <div><h2 id="import-title">Vérifier le fichier avant la clôture</h2>
+        <p>Contrôle la structure du fichier avant d’envoyer les transactions à Airflow.</p></div>
+      <span className="import-format">CSV UTF-8 · 5 Mio max.</span>
+    </header>
+    <form className="import-form" onSubmit={event => { event.preventDefault(); void launch() }}>
+      <div className="import-drop" data-dragging={dragging} aria-busy={pending}
+        onDragEnter={event => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          if (!pending) {
+            dragDepth.current += 1
+            setDragging(true)
+          }
+        }}
+        onDragOver={event => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = pending ? 'none' : 'copy'
+        }}
+        onDragLeave={() => {
+          dragDepth.current = Math.max(0, dragDepth.current - 1)
+          if (!dragDepth.current) setDragging(false)
+        }}
+        onDrop={event => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          dragDepth.current = 0
+          setDragging(false)
+          if (!pending) selectFiles(Array.from(event.dataTransfer.files))
+        }}>
+        <div className="import-drop-copy">
+          <span className="import-drop-icon" aria-hidden="true">↑</span>
+          <div><strong>{dragging ? 'Relâche pour vérifier le fichier' : 'Glisse ton fichier CSV ici'}</strong>
+            <p id="csv-format-hint">Sépare les colonnes par des virgules.</p></div>
+        </div>
+        <button type="button" className="button import-picker" aria-describedby="csv-format-hint" disabled={pending}
+          onClick={() => fileInput.current?.click()}>{file ? 'Choisir un autre fichier' : 'Parcourir les fichiers'}</button>
+        <input ref={fileInput} type="file" accept=".csv,text/csv" hidden disabled={pending}
+          onChange={event => {
+            if (event.currentTarget.files?.length) selectFiles(Array.from(event.currentTarget.files))
+            event.currentTarget.value = ''
+          }} />
+      </div>
+      {file && <div className="import-selection">
+        <div><strong>{file.name}</strong><small>{file.size < 1024
+          ? `${number.format(file.size)} octets` : `${number.format(Math.ceil(file.size / 1024))} Kio`}</small></div>
+        <button className="text-link" type="button" disabled={pending} onClick={() => selectFiles([])}>Retirer le fichier</button>
+      </div>}
+      {checking && <p className="import-status" role="status"><span aria-hidden="true" />Vérification du fichier…</p>}
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      {preview && <div className="csv-preview" role="status">
+        <div className="csv-preview-meta"><strong>Structure CSV vérifiée</strong>
+          <span>{number.format(preview.rows)} transactions · {number.format(preview.columns.length)} colonnes</span></div>
+        <p>{preview.amount_ready ? <>La colonne des montants <code>amount</code> est présente.</>
+          : preview.amount_columns.length ? <>Colonne des montants à confirmer pendant la clôture{' '}
+            {preview.amount_columns.map(column => <code key={column}>{column}</code>)}</>
+          : 'La colonne des montants reste à identifier pendant la clôture.'}</p>
+        <details><summary>Colonnes détectées</summary>
+          <ul>{preview.columns.map(column => <li key={column}><code>{column}</code></li>)}</ul>
+        </details>
+      </div>}
+      <div className="import-submit">
+        <button className="button button-primary import-launch" disabled={!preview || checking || pending}>
+          {pending ? 'Lancement…' : <>Lancer la clôture <span aria-hidden="true">→</span></>}
+        </button>
+      </div>
     </form>
-    {error && <p className="notice notice-error" role="alert">{error}</p>}
   </section>
 }
 
-function LaunchPanel({ rows, initialScenario }: { rows: Execution[]; initialScenario: Scenario }) {
+function LaunchPanel({ rows, initialScenario, initialMode }: {
+  rows: Execution[]; initialScenario: Scenario; initialMode: 'import' | 'demo'
+}) {
+  const [mode, setMode] = useState(initialMode)
   const [selected, setSelected] = useState<Scenario>(initialScenario)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -117,15 +217,19 @@ function LaunchPanel({ rows, initialScenario }: { rows: Execution[]; initialScen
 
   return <>
     <section className="studio-hero">
-      <div><p className="studio-kicker">Prevyn / Clôture bancaire</p>
-        <h1>Atelier de clôture</h1>
-        <p>Traite un fichier reçu ou lance une démonstration, de la source au rapport Gold.</p>
+      <div><h1>Atelier de clôture</h1>
+        <p>De l’import des transactions à la vérification des rapports.</p>
       </div>
       <ol className="studio-route" aria-label="Parcours de clôture">
-        <li>Bronze</li><li>Silver</li><li>Gold</li>
+        <li>Réception</li><li>Contrôles</li><li>Rapports</li>
       </ol>
     </section>
-    <ImportPanel />
+    <div className="segmented-control studio-modes" role="group" aria-label="Choisir un parcours">
+      <button type="button" aria-pressed={mode === 'import'} onClick={() => setMode('import')}>Importer un CSV</button>
+      <button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>Essayer une démonstration</button>
+    </div>
+    <div hidden={mode !== 'import'}><ImportPanel /></div>
+    <div className="studio-demo" hidden={mode !== 'demo'}>
     <fieldset className="studio-scenarios" disabled={pending}>
       <legend>Choisir un scénario</legend>
       {(Object.keys(scenarios) as Scenario[]).map(key => <label key={key} className="studio-option">
@@ -146,6 +250,7 @@ function LaunchPanel({ rows, initialScenario }: { rows: Execution[]; initialScen
       </button>
     </div>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    </div>
     {recent.length > 0 && <section className="panel studio-recent">
       <h2>Reprendre le suivi</h2>
       <ul>{recent.map(row => <li key={row.run_id}>
@@ -314,6 +419,7 @@ export default function ClosingStudio({ rows, filters, onRefresh }: {
   return <div className="studio">
     {runId && (kind === 'closing' || kind === 'sandbox' || kind === 'recovery')
       ? <RunView key={JSON.stringify([kind, runId])} kind={kind} runId={runId} rows={rows} onRefresh={onRefresh} />
-      : <LaunchPanel key={initialScenario} rows={rows} initialScenario={initialScenario} />}
+      : <LaunchPanel key={initialScenario} rows={rows} initialScenario={initialScenario}
+        initialMode={requested || filters.get('mode') === 'demo' ? 'demo' : 'import'} />}
   </div>
 }

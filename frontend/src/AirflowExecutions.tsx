@@ -239,23 +239,33 @@ export default function AirflowExecutions({ rows, filters, onRefresh }: {
   }
 
   return <div className="executions">
-    <div className="filter-bar">
-      <label className="run-search">Rechercher une exécution
-        <input type="search" value={query} placeholder="Identifiant, tâche ou règle…"
-          onChange={event => { setQuery(event.target.value); resetPage() }} />
+    <div className="panel filter-bar" role="group" aria-label="Filtres des exécutions">
+      <label className="filter-label run-search">Rechercher une exécution
+        <span className="filter-input filter-search">
+          <input type="search" value={query} placeholder="Identifiant, tâche ou règle…"
+            onChange={event => { setQuery(event.target.value); resetPage() }} />
+        </span>
       </label>
-      <label>Source
-        <select value={source} onChange={event => { setSource(event.target.value as Source | 'tracked'); resetPage() }}>
-          <option value="tracked">Suivi de clôture</option>
-          {Object.entries(sourceNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+      <label className="filter-label">Source
+        <span className="filter-input filter-select">
+          <select value={source} onChange={event => { setSource(event.target.value as Source | 'tracked'); resetPage() }}>
+            <option value="tracked">Suivi de clôture</option>
+            {Object.entries(sourceNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </span>
       </label>
-      <label>Résultat
-        <select value={status} onChange={event => { setStatus(event.target.value as StatusFilter | ''); resetPage() }}>
-          <option value="">Tous les résultats</option>
-          {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+      <label className="filter-label">Résultat
+        <span className="filter-input filter-select">
+          <select value={status} onChange={event => { setStatus(event.target.value as StatusFilter | ''); resetPage() }}>
+            <option value="">Tous les résultats</option>
+            {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </span>
       </label>
+      <button className="button button-secondary filter-reset" type="button" disabled={source === 'tracked' && !status && !query}
+        onClick={() => { setSource('tracked'); setStatus(''); setQuery(''); resetPage() }}>
+        <span aria-hidden="true">↺</span> Réinitialiser
+      </button>
     </div>
     <div className="execution-workspace">
       <section className="panel results-panel" aria-labelledby="results-title">

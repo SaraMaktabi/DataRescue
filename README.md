@@ -26,9 +26,16 @@ depuis Prevyn. Pour R1, ouvre le diagnostic, confirme le renommage dans le
 bac à sable et approuve la reprise une fois le correctif validé. Le suivi
 affiche la décision R7 et le statut de la reprise.
 
-Dans **Dossiers d’incident**, retrouve les preuves du diagnostic, la correction
-avant/après, l’approbation et la chronologie de la reprise. Le dossier peut
-être exporté en JSON.
+Dans **Dossiers d’incident**, la prochaine action apparaît avec l’état du
+correctif et de la reprise. Le suivi d’équipe enregistre un responsable et
+des notes dans la base SQLite locale. Les détails techniques donnent accès
+aux preuves, à la chronologie et à l’export JSON du dossier.
+
+L’**Agent de passation** sélectionne les faits enregistrés pour préparer un
+résumé que tu peux copier. La prochaine action vient des contrôles du dossier.
+L’agent utilise Ollama avec `qwen2.5:1.5b` par défaut. Lance
+`ollama pull qwen2.5:1.5b` pour installer ce modèle, ou configure
+`PREVYN_HANDOFF_MODEL` dans l’environnement de FastAPI.
 
 La **Boîte de réception** regroupe les incidents **À traiter**, **En cours** et
 **Résolus**. Chaque ligne ouvre le dossier associé et propose l’action qui
@@ -36,7 +43,8 @@ correspond à son état.
 
 Pour tester R1 sur des données reçues, importe
 [`transactions-r1-equilibrees.csv`](docs/examples/transactions-r1-equilibrees.csv)
-dans **Clôturer un fichier reçu**. Silver signale l’absence de `amount`. Dans
+dans **Importer un CSV**. L’aperçu affiche les colonnes et le nombre de
+transactions avant le lancement. Silver signale l’absence de `amount`. Dans
 le diagnostic, vérifie la proposition `transaction_amount` → `amount`, puis
 lance le bac à sable. Après validation des quatre lignes, approuve la reprise.
 La clôture doit réussir et publier les trois rapports Gold. Pour vérifier le

@@ -85,6 +85,7 @@ export type Execution = {
   }
   diagnosis: Diagnosis | null
   recovery?: Recovery | null
+  assignee?: string | null
 }
 
 export const taskNames: Record<string, string> = {
@@ -152,6 +153,14 @@ export function sandboxOrigin(row: Execution) {
 
 export function operationKind(source: Source): RunKind | null {
   return source === 'pipeline' ? 'closing' : source === 'demo' ? null : source
+}
+
+export async function loadExecutions(signal: AbortSignal): Promise<Execution[]> {
+  const response = await fetch('/api/airflow/executions', { signal })
+  if (!response.ok) throw new Error('Airflow indisponible.')
+  const data: { executions: Execution[] } = await response.json()
+  // Predictions can arrive before Airflow has collected the result and its log link.
+  return data.executions.filter(row => row.prediction || row.result?.log_url)
 }
 
 export async function airflowPost<T = { run_id: string }>(path: string, body: object): Promise<T> {

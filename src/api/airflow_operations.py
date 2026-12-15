@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
 from src.llm_agent.diagnosis import DiagnosisUnavailable
 from src.llm_agent.schema_assistant import plan_duplicate_repair, plan_schema_repair
-from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import
+from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import, validate_csv
 from src.pipeline.recovery import RECOVERY_DAG_ID
 from src.pipeline.silver.sandbox import (
     SANDBOX_DAG_ID, duplicate_repair_diagnosis, repair_evidence, repair_plan, schema_repair_diagnosis,
@@ -83,8 +83,7 @@ def launch_closing(request: ClosingLaunch) -> dict:
     return launch("closing", request.request_id, {"validation_scenario": request.scenario})
 
 
-@router.post("/closings/import/{request_id}", status_code=202)
-async def launch_import(request_id: UUID, request: Request) -> dict:
+async def read_import(request: Request) -> bytes:
     if request.headers.get("content-type", "").split(";")[0].lower() != "text/csv":
         raise HTTPException(415, "Importe un fichier CSV.")
     contents = bytearray()
@@ -92,8 +91,23 @@ async def launch_import(request_id: UUID, request: Request) -> dict:
         if len(contents) + len(chunk) > MAX_CSV_BYTES:
             raise HTTPException(413, "Le fichier CSV dépasse la limite de 5 Mio.")
         contents.extend(chunk)
+    return bytes(contents)
+
+
+@router.post("/closings/import/preview")
+async def preview_import(request: Request) -> dict:
+    contents = await read_import(request)
     try:
-        await run_in_threadpool(store_import, imported_run_id(request_id), bytes(contents))
+        return await run_in_threadpool(validate_csv, contents)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/closings/import/{request_id}", status_code=202)
+async def launch_import(request_id: UUID, request: Request) -> dict:
+    contents = await read_import(request)
+    try:
+        await run_in_threadpool(store_import, imported_run_id(request_id), contents)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return await run_in_threadpool(launch, "closing", request_id, {"validation_scenario": IMPORTED_SCENARIO})

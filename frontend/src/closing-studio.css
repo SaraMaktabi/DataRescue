@@ -45,10 +45,60 @@
 .studio-grid { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); align-items: start; gap: 18px; }
 .studio-outcomes { display: grid; min-width: 0; gap: 14px; }
 .studio-panel p { color: var(--dim); line-height: 1.55; font-size: .88rem; }
-.studio-import form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 16px; }
-.studio-import label, .sandbox-launch label { display: grid; min-width: 0; gap: 6px; font-size: .84rem; font-weight: 750; }
-.studio-import label { flex: 1 1 245px; }
-.studio-import input[type="file"] { max-width: 100%; height: auto; padding: 8px; }
+.import-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.studio-import .import-header h2 { margin-bottom: 5px; font-size: clamp(1.15rem, 2vw, 1.4rem); letter-spacing: -.035em; }
+.import-format { padding: 5px 9px; border: 1px solid #eddce7; border-radius: 7px; background: #f8eef4; color: #75344f; font-size: .75rem; font-weight: 790; }
+.import-form { display: grid; gap: 12px; margin-top: 17px; }
+.import-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 138px;
+  padding: clamp(13px, 3vw, 30px);
+  border: 1px dashed #be88a6;
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse at 10% 30%, #f3dfec, transparent 70%),
+    radial-gradient(circle, #c083a245 1px, transparent 1.4px) right 8px top 7px / 18px 18px,
+    #fbf6fa;
+}
+.import-drop:is([data-dragging="true"], :focus-within) { border-color: #963657; box-shadow: inset 0 0 0 1px #963657; }
+.import-drop[data-dragging="true"] { background-color: #f1d9e6; }
+.import-drop-copy { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.import-drop-copy strong { display: block; margin-bottom: 3px; font-size: .99rem; }
+.import-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border: 1px solid #8a435f;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #672c4e, #9d395e);
+  color: #fff4f8;
+  font-size: 1.6rem;
+  font-weight: 850;
+  box-shadow: 0 7px 14px #77274d31;
+}
+.import-picker { min-height: 43px; padding-inline: 15px; border-color: #ddc3d2; background: #fff; color: #792b4d; }
+.import-picker:enabled:hover { border-color: #963657; background: #fff7fb; }
+.import-selection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.import-selection > div { display: grid; gap: 3px; min-width: 0; }
+.import-selection strong { font-size: .86rem; overflow-wrap: anywhere; }
+.import-selection small { color: var(--dim); font-size: .75rem; }
+.import-status { display: flex; align-items: center; gap: 8px; }
+.import-status > span { width: 13px; height: 13px; border: 2px solid #dfc3d2; border-top-color: var(--accent); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .import-status > span { animation: csv-check .8s linear infinite; }
+  @keyframes csv-check { to { transform: rotate(1turn); } }
+}
+.import-form > .notice { margin: 0; }
+.import-submit { display: flex; justify-content: end; }
+.import-launch { min-height: 46px; padding-inline: 19px; }
+.import-launch:disabled { border-color: #e9dbe3; background: #eee3eb; color: #664e5e; opacity: 1; }
+.sandbox-launch label { display: grid; min-width: 0; gap: 6px; font-size: .84rem; font-weight: 750; }
 .studio-panel p { overflow-wrap: anywhere; }
 .studio-meter { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; font-size: .75rem; color: var(--dim); }
 .studio-meter progress { width: 100%; min-width: 0; height: 8px; accent-color: var(--accent); }
@@ -77,4 +127,8 @@
   .studio-recent a { grid-template-columns: minmax(0, 1fr) auto; }
   .studio-recent code { grid-row: 2; }
   .studio-launch { align-items: flex-start; flex-direction: column; }
+  .import-drop { min-height: 120px; }
+}
+@media (max-width: 460px) {
+  .import-picker, .import-launch { width: 100%; }
 }

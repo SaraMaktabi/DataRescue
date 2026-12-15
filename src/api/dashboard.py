@@ -16,10 +16,11 @@ from pydantic import BaseModel, Field
 
 from src.api.airflow_operations import router as operations_router
 from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
-from src.api.airflow_runs import attach_recovery_status, list_runs
+from src.api.airflow_runs import collected_runs
+from src.api.incident_workspace import assigned_incidents, router as incident_router
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
 from src.pipeline.recovery import (
-    APPROVALS_DB, approve_recovery, check_repair_evidence, list_recovery_approvals, mark_recovery_submitted, read_sandbox_validation,
+    APPROVALS_DB, approve_recovery, check_repair_evidence, mark_recovery_submitted, read_sandbox_validation,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +28,7 @@ DATA = ROOT / "data" / "prediction"
 EXPERIMENT = DATA / "xgb_detection"
 app = FastAPI(title="DataRescue")
 app.include_router(operations_router)
+app.include_router(incident_router)
 
 SIMULATED_DIAGNOSES = {
     "memory_pressure": (
@@ -244,8 +246,11 @@ def dashboard() -> dict:
 
 @app.get("/api/airflow/executions")
 def airflow_executions() -> dict:
-    rows = list_runs(ROOT / "data" / "airflow_predictions", ROOT / "data" / "incidents")
-    attach_recovery_status(rows, list_recovery_approvals(APPROVALS_DB))
+    rows = collected_runs(ROOT, APPROVALS_DB)
+    assignments = assigned_incidents()
+    for row in rows:
+        if row["diagnosis"]:
+            row["assignee"] = assignments.get((row["dag_id"], row["run_id"], row["task_id"]))
     return {"executions": rows}
 
 
