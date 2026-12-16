@@ -41,7 +41,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
         const data: { executions: Execution[] } = await response.json()
         if (!request.signal.aborted) {
           // The collector provides a log URL for Airflow results. Predictions can arrive before their results.
-          setRows(data.executions.filter(row => row.prediction || row.result?.log_url))
+          setRows(data.executions.filter(row => row.prediction || row.result?.log_url || row.diagnosis?.id === 'UNKNOWN'))
           setUpdated(new Date())
         }
       } catch {

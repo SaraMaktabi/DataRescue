@@ -43,6 +43,12 @@ export type Diagnosis = {
   examples: { date: string; total_debits: number; total_credits: number; difference: number }[]
   recovery_allowed: false
   escalation: 'human_review_required'
+} | {
+  id: 'UNKNOWN'
+  label: string
+  probable_cause: string
+  proposed_action: string
+  validation: string
 })
 
 export type Execution = {

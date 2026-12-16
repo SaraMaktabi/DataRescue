@@ -90,7 +90,7 @@ function exportDossier(origin: Execution, dossier: ReturnType<typeof buildDossie
 export default function IncidentDossiers({ rows, selected, onRefresh }: {
   rows: Execution[]; selected: string | null; onRefresh: () => void
 }) {
-  const incidents = rows.filter(row => row.diagnosis)
+  const incidents = rows.filter(row => row.diagnosis || row.result?.status === 'failed')
   const origin = selected ? incidents.find(row => executionKey(row) === selected) : incidents[0]
   if (!origin?.diagnosis) return <p className="notice">{selected ? 'Dossier introuvable.' : 'Aucun incident enregistré.'}</p>
   const diagnosis = origin.diagnosis
@@ -124,9 +124,12 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
         </div>
       </header>
       <MemoryForecast row={origin} />
-      {(diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' && origin.task_id === 'silver_clean' &&
-        (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount') &&
-        <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
+      {((diagnosis.id === 'UNKNOWN' && origin.source === 'pipeline' && origin.result?.status === 'failed')
+        || ((diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline'
+          && origin.task_id === 'silver_clean'
+          && (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount'))) &&
+        <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh}
+          unknown={diagnosis.id === 'UNKNOWN'} />}
       {diagnosis.id === 'R1' && <section className="panel dossier-section">
         <h3>Correction du schéma</h3>
         <div className="dossier-compare">
