@@ -1,28 +1,44 @@
 """Commandes locales et suivi des exécutions depuis Prevyn."""
 
 import csv
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from src.agents.persistence import load_agent_analysis, save_agent_analysis
+from src.agents.workflow import run_agents
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.collector.airflow_events import run_record_path
 from src.llm_agent.diagnosis import DiagnosisUnavailable
 from src.llm_agent.schema_assistant import plan_duplicate_repair, plan_schema_repair
 from src.pipeline.imported_transactions import MAX_CSV_BYTES, store_import, validate_csv
 from src.pipeline.recovery import RECOVERY_DAG_ID
 from src.pipeline.silver.sandbox import (
-    SANDBOX_DAG_ID, duplicate_repair_diagnosis, repair_evidence, repair_plan, schema_repair_diagnosis,
+    SANDBOX_DAG_ID,
+    duplicate_repair_diagnosis,
+    repair_evidence,
+    repair_plan,
+    schema_repair_diagnosis,
 )
-from src.pipeline.validation import IMPORTED_SCENARIO, RECOVERY_SCENARIO, VALIDATION_CASES, report_directory
+from src.pipeline.validation import (
+    IMPORTED_SCENARIO,
+    RECOVERY_SCENARIO,
+    VALIDATION_CASES,
+    report_directory,
+)
+from src.rules.router import classify_incident
 
 ROOT = Path(__file__).resolve().parents[2]
+AGENT_ANALYSES_DIR = ROOT / "data" / "incidents" / "agent_analyses"
 CLOSING_DAG_ID = "datarescue_daily_close"
 DAGS = {"closing": CLOSING_DAG_ID, "sandbox": SANDBOX_DAG_ID, "recovery": RECOVERY_DAG_ID}
 RunKind = Literal["closing", "sandbox", "recovery"]
@@ -49,6 +65,25 @@ class AgentAnalysis(BaseModel):
     repair_kind: Literal["rename", "deduplicate"] = "rename"
 
 
+class AgentsAnalysis(BaseModel):
+    dag_id: str = Field(min_length=1, max_length=250)
+    run_id: str = Field(min_length=1, max_length=250)
+    task_id: str = Field(min_length=1, max_length=250)
+
+
+def load_incident_record(incidents: Path, dag_id: str, run_id: str, task_id: str) -> dict:
+    """Load one incident by its complete Airflow identity."""
+    path = run_record_path(incidents, dag_id, run_id, task_id)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("Incident introuvable.") from exc
+    expected = {"dag_id": dag_id, "run_id": run_id, "task_id": task_id, "status": "failed"}
+    if not isinstance(record, dict) or any(record.get(key) != value for key, value in expected.items()):
+        raise ValueError("Incident introuvable.")
+    return record
+
+
 @router.post("/incidents/agent")
 def analyze_incident(request: AgentAnalysis) -> dict:
     try:
@@ -63,6 +98,58 @@ def analyze_incident(request: AgentAnalysis) -> dict:
         return plan_schema_repair(diagnosis)
     except DiagnosisUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/incidents/agents")
+def analyze_incident_with_agents(request: AgentsAnalysis) -> dict:
+    """Run the proposal-only Diagnosis/Supervisor/Recovery workflow."""
+    try:
+        record = load_incident_record(ROOT / "data" / "incidents", request.dag_id, request.run_id, request.task_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Incident introuvable.") from exc
+
+    routed = classify_incident(record)
+    if routed["known"]:
+        raise HTTPException(
+            409,
+            f"Incident couvert par {routed['rule']}. Utiliser le workflow déterministe.",
+        )
+
+    incident = {
+        key: record[key]
+        for key in ("dag_id", "run_id", "task_id", "status", "validation_scenario", "prediction", "diagnosis")
+        if key in record
+    }
+    error = record.get("error")
+    if error is not None:
+        incident["error"] = error.get("message", error) if isinstance(error, dict) else error
+        if isinstance(error, dict) and error.get("evidence") is not None:
+            incident["evidence"] = error["evidence"]
+    try:
+        result = run_agents(incident)
+    except DiagnosisUnavailable as exc:
+        raise HTTPException(503, "Ollama ou le modèle configuré est indisponible.") from exc
+    analysis = {
+        "dag_id": request.dag_id,
+        "run_id": request.run_id,
+        "task_id": request.task_id,
+        "analyzed_at": datetime.now(UTC).isoformat(),
+        **result,
+    }
+    save_agent_analysis(analysis, AGENT_ANALYSES_DIR)
+    return analysis
+
+
+@router.get("/incidents/agents")
+def get_incident_agent_analysis(
+    dag_id: str = Query(min_length=1, max_length=250),
+    run_id: str = Query(min_length=1, max_length=250),
+    task_id: str = Query(min_length=1, max_length=250),
+) -> dict:
+    try:
+        return load_agent_analysis(AGENT_ANALYSES_DIR, dag_id, run_id, task_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Analyse agents introuvable.") from exc
 
 
 def launch(kind: RunKind, request_id: UUID, conf: dict) -> dict:

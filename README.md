@@ -54,9 +54,9 @@ Dans le dossier R1 d’un CSV importé, **Analyser avec l’agent** soumet uniqu
 les métadonnées de colonnes à Ollama. Une correspondance reconnue peut être
 proposée pour le bac à sable. Si plusieurs noms sont plausibles, choisis la
 colonne à confirmer. Le dossier suit la validation, l’approbation humaine et
-la décision R7. Démarre Ollama et installe le modèle local avec
-`ollama pull qwen2.5:0.5b`. La variable `PREVYN_AGENT_MODEL` permet de
-choisir un autre modèle dans l’environnement de FastAPI.
+la décision R7. Démarre Ollama avec `ollama serve`. Les variables
+`DATARESCUE_AGENT_MODEL` et `OLLAMA_HOST` configurent le modèle et le serveur
+pour tous les assistants LLM.
 
 Pour démontrer la déduplication, importe le [CSV qui contient une copie
 exacte](docs/examples/transactions-doublon-exact.csv). Dans le dossier de

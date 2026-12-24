@@ -43,6 +43,12 @@ export type Diagnosis = {
   examples: { date: string; total_debits: number; total_credits: number; difference: number }[]
   recovery_allowed: false
   escalation: 'human_review_required'
+} | {
+  id: 'UNKNOWN'
+  label: string
+  probable_cause: string
+  proposed_action: string
+  validation: string
 })
 
 export type Execution = {
@@ -160,7 +166,7 @@ export async function loadExecutions(signal: AbortSignal): Promise<Execution[]> 
   if (!response.ok) throw new Error('Airflow indisponible.')
   const data: { executions: Execution[] } = await response.json()
   // Predictions can arrive before Airflow has collected the result and its log link.
-  return data.executions.filter(row => row.prediction || row.result?.log_url)
+  return data.executions.filter(row => row.prediction || row.result?.log_url || row.diagnosis?.id === 'UNKNOWN')
 }
 
 export async function airflowPost<T = { run_id: string }>(path: string, body: object): Promise<T> {

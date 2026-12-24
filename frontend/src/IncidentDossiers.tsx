@@ -98,7 +98,7 @@ function showSection(id: string) {
 export default function IncidentDossiers({ rows, selected, onRefresh }: {
   rows: Execution[]; selected: string | null; onRefresh: () => void
 }) {
-  const incidents = rows.filter(row => row.diagnosis)
+  const incidents = rows.filter(row => row.diagnosis || row.result?.status === 'failed')
   const origin = selected ? incidents.find(row => executionKey(row) === selected) : incidents[0]
   if (!origin?.diagnosis) return <p className="notice">{selected ? 'Dossier introuvable.' : 'Aucun incident enregistré.'}</p>
   const diagnosis = origin.diagnosis
@@ -110,6 +110,7 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
   const canAnalyze = (diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' &&
     origin.task_id === 'silver_clean' &&
     (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount')
+  const unknownIncident = diagnosis.id === 'UNKNOWN' && origin.source === 'pipeline' && origin.result?.status === 'failed'
   const conflict = diagnosis.id === 'DUP' && diagnosis.conflicting_ids > 0
   const actionSection = reconciliation || conflict ? 'recovery-decision' : canAnalyze && !recovery && !evidence ? 'repair-options'
     : action.href === incidentHref(origin) ? 'technical-record' : null
@@ -156,7 +157,8 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           <span>Contrôle des totaux</span><small>{reconciliation || recovery?.status === 'refused' ? 'Écart détecté'
             : recovery?.status === 'completed' ? 'Équilibrés' : 'En attente'}</small></li>
       </ol>}
-      {canAnalyze && !conflict && <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} />}
+      {((canAnalyze && !conflict) || unknownIncident) &&
+        <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} unknown={unknownIncident} />}
       {conflict && !recovery && !reconciliation && <section id="recovery-decision" tabIndex={-1} className="panel dossier-section">
         <h3>Transactions à vérifier</h3>
         <p>{number.format(diagnosis.conflicting_ids)} identifiants sur {number.format(diagnosis.duplicate_ids)} désignent des transactions différentes.</p>

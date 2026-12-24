@@ -1,12 +1,13 @@
 """Analyse après exécution à partir d’indices vérifiés par le dashboard."""
 
 import json
-import os
 from typing import Literal, TypeVar
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel
+
+from src.agents.config import AGENT_MODEL, OLLAMA_HOST
 
 
 class Assessment(BaseModel):
@@ -22,8 +23,10 @@ AssessmentType = TypeVar("AssessmentType", bound=BaseModel)
 
 def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens: int,
                model: str | None = None) -> tuple[AssessmentType, str]:
-    model = model or os.getenv("OLLAMA_MODEL", "qwen3.5:latest")
-    host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+    # An explicit model remains supported for the existing assistants. New
+    # agents use the single shared DATARESCUE_AGENT_MODEL setting.
+    model = model or AGENT_MODEL
+    host = OLLAMA_HOST.rstrip("/")
     body = {
         "model": model,
         "stream": False,

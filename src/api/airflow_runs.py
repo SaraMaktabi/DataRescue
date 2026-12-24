@@ -8,11 +8,21 @@ from typing import Literal, TypeVar
 from pydantic import AwareDatetime, BaseModel, HttpUrl, TypeAdapter, ValidationError
 
 from src.pipeline.recovery import (
-    APPROVALS_DB, COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, RecoveryApproval, list_recovery_approvals,
+    APPROVALS_DB,
+    COMPLETION_TASK,
+    PREPARE_TASK,
+    RECOVERY_DAG_ID,
+    RecoveryApproval,
+    list_recovery_approvals,
 )
-from src.pipeline.silver.sandbox import AMOUNT_ALIASES, SANDBOX_DAG_ID, SandboxValidation, amount_candidates
-from src.rules.reconciliation import diagnose_reconciliation
+from src.pipeline.silver.sandbox import (
+    AMOUNT_ALIASES,
+    SANDBOX_DAG_ID,
+    SandboxValidation,
+    amount_candidates,
+)
 from src.rules.duplicates import diagnose_duplicates
+from src.rules.reconciliation import diagnose_reconciliation
 from src.rules.schema_diagnosis import diagnose_schema
 
 log = logging.getLogger(__name__)
@@ -111,6 +121,13 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
                 "validation": "Comparer le budget et la charge, puis vérifier le résultat du prochain run.",
                 "peak_mb": evidence.get("peak_mb"), "budget_mb": evidence.get("budget_mb"),
                 "lead_seconds": lead if lead is not None and lead >= 0 else None,
+            }
+        if diagnosis is None and SOURCES.get(dag_id) == "pipeline" and result and result.status == "failed" and result.error:
+            diagnosis = {
+                "id": "UNKNOWN", "label": "Incident non couvert par les règles",
+                "probable_cause": result.error.message,
+                "proposed_action": "Analyser les preuves avec les agents locaux.",
+                "validation": "Toute action proposée doit rester soumise à une revue humaine.",
             }
         if diagnosis and diagnosis["id"] == "R1":
             candidates = amount_candidates(diagnosis, result.validation_scenario) if result else []

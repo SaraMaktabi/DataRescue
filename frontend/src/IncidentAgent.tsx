@@ -4,25 +4,42 @@ import SandboxLaunch from './SandboxLaunch'
 import { airflowPost, number, operationHref, recoveryLabels, type Execution } from './airflow'
 import { incidentWorkflow } from './incidentWorkflow'
 
-type Plan = {
-  decision: 'sandbox' | 'clarify' | 'insufficient' | 'review'
-  source_column: string | null
-  target_column: string
-  candidates: string[]
-  recognized_columns: string[]
-  missing_columns: string[]
-  model: string | null
+type AgentResult = {
+  dag_id: string
+  run_id: string
+  task_id: string
+  analyzed_at: string
+  model: string
+  diagnosis: {
+    cause: string
+    confidence: number
+    evidence: string[]
+    recommended_action: string
+    requires_human_review: boolean
+  }
+  supervisor: { decision: 'recovery' | 'human_review'; reason: string }
+  recovery: null | {
+    action: string
+    parameters: Record<string, string>
+    reason: string
+    requires_sandbox: true
+    requires_human_approval: true
+  }
 }
 
-export default function IncidentAgent({ origin, rows, onRefresh }: {
-  origin: Execution; rows: Execution[]; onRefresh: () => void
+export default function IncidentAgent({ origin, rows, onRefresh, unknown = false }: {
+  origin: Execution; rows: Execution[]; onRefresh: () => void; unknown?: boolean
 }) {
-  const [plan, setPlan] = useState<Plan | null>(null)
+  const [agentResult, setAgentResult] = useState<AgentResult | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
+  const [analysisLoading, setAnalysisLoading] = useState(unknown)
   const [error, setError] = useState('')
   const [sandboxId, setSandboxId] = useState('')
   const [submitted, setSubmitted] = useState('')
+  const unknownIncident = unknown
   const duplicate = origin.diagnosis?.id === 'DUP' ? origin.diagnosis : null
+  const deterministicCandidates = !unknownIncident && origin.diagnosis?.id === 'R1'
+    ? origin.diagnosis.suggested_amount_columns ?? origin.diagnosis.amount_candidates ?? [] : []
   const workflow = incidentWorkflow(origin, rows)
   const sandbox = sandboxId ? workflow.attempts.find(row => row.run_id === sandboxId) : workflow.sandbox
   const evidence = sandbox?.result?.sandbox_validation
@@ -50,6 +67,25 @@ export default function IncidentAgent({ origin, rows, onRefresh }: {
   }, [origin.run_id])
 
   useEffect(() => {
+    if (!unknownIncident) return
+    const request = new AbortController()
+    const params = new URLSearchParams({ dag_id: origin.dag_id, run_id: origin.run_id, task_id: origin.task_id })
+    async function loadAnalysis() {
+      try {
+        const response = await fetch(`/api/airflow/incidents/agents?${params}`, { signal: request.signal })
+        if (response.ok && !request.signal.aborted) setAgentResult(await response.json() as AgentResult)
+        else if (!response.ok && response.status !== 404 && !request.signal.aborted) setError('Analyse persistée indisponible.')
+      } catch {
+        if (!request.signal.aborted) setError('Analyse persistée indisponible.')
+      } finally {
+        if (!request.signal.aborted) setAnalysisLoading(false)
+      }
+    }
+    void loadAnalysis()
+    return () => request.abort()
+  }, [origin.dag_id, origin.run_id, origin.task_id, unknownIncident])
+
+  useEffect(() => {
     if (!waitingSandbox && !waitingRecovery) return
     const timer = setInterval(onRefresh, 5000)
     return () => clearInterval(timer)
@@ -59,10 +95,10 @@ export default function IncidentAgent({ origin, rows, onRefresh }: {
     if (analyzing) return
     setAnalyzing(true)
     setError('')
-    setPlan(null)
+    setAgentResult(null)
     try {
-      setPlan(await airflowPost<Plan>('incidents/agent', {
-        source_run_id: origin.run_id, repair_kind: duplicate ? 'deduplicate' : 'rename',
+      setAgentResult(await airflowPost<AgentResult>('incidents/agents', {
+        dag_id: origin.dag_id, run_id: origin.run_id, task_id: origin.task_id,
       }))
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Analyse indisponible.')
@@ -73,30 +109,51 @@ export default function IncidentAgent({ origin, rows, onRefresh }: {
 
   return <section id="repair-options" tabIndex={-1} className="panel dossier-section dossier-agent" aria-labelledby="incident-agent-title">
     <header>
-      <div><h3 id="incident-agent-title">{duplicate ? 'Vérifier les transactions en double' : 'Vérifier le correctif'}</h3>
-        <p>L’agent de diagnostic examine les indices et propose un test sur une copie.</p></div>
-      <button className="button button-primary" type="button" onClick={() => void analyze()}
-        disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec l’agent'}</button>
+      <div><h3 id="incident-agent-title">{unknownIncident ? 'Incident non couvert par les règles'
+        : duplicate ? 'Vérifier les transactions en double' : 'Vérifier le correctif'}</h3>
+        <p>{unknownIncident ? 'Aucune règle DataRescue connue ne correspond à cet incident.'
+          : 'Le diagnostic déterministe existant guide la validation sur une copie des données.'}</p></div>
+      {unknownIncident && !analysisLoading && !agentResult && <button className="button button-primary" type="button" onClick={() => void analyze()}
+        disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec les agents'}</button>}
     </header>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    {plan && <div className="agent-evidence" role="status">
+    {!unknownIncident && <div className="agent-evidence" role="status">
       {duplicate ? <p>{duplicate.duplicate_ids} identifiants répétés · {duplicate.conflicting_ids} conflictuels</p> : <>
-        <p>Colonne manquante · <code>{plan.missing_columns.join(', ')}</code></p>
-        <p>Colonnes candidates observées · <code>{plan.candidates.join(', ') || 'Aucune'}</code></p>
+        <p><strong>Colonne manquante :</strong> <code>{origin.diagnosis?.id === 'R1' ? origin.diagnosis.missing_columns.join(', ') : '—'}</code></p>
+        <p><strong>Colonne candidate :</strong> <code>{deterministicCandidates.join(', ') || 'Aucune'}</code></p>
       </>}
-      {plan.decision === 'sandbox' && <p><strong>Proposition</strong> · {duplicate
-        ? 'Retirer les copies exactes et conserver une seule ligne par transaction'
-        : <><code>{plan.source_column}</code> → <code>{plan.target_column}</code></>}</p>}
-      {plan.decision === 'review' && <p><strong>Revue humaine requise.</strong> Un même identifiant désigne plusieurs transactions différentes.</p>}
-      {plan.decision === 'clarify' && <p><strong>Ton choix est nécessaire.</strong> Plusieurs noms de montant sont plausibles.</p>}
-      {plan.decision === 'insufficient' && <p><strong>Preuves insuffisantes.</strong> Vérifie le contrat de données avant de choisir un correctif.</p>}
-      <small>{plan.model ? `Modèle Ollama · ${plan.model}` : 'Décision fondée sur les contrôles de schéma'}</small>
+    </div>}
+    {unknownIncident && agentResult && <div className="agent-evidence" role="status">
+      <small>Modèle Ollama · {agentResult.model}</small>
+      <small>Analyse effectuée le {new Date(agentResult.analyzed_at).toLocaleString('fr-FR')}</small>
+      <div><h4>Diagnosis Agent</h4>
+        <p><strong>Cause :</strong> {agentResult.diagnosis.cause}</p>
+        <p><strong>Confiance :</strong> {Math.round(agentResult.diagnosis.confidence * 100)} %</p>
+        <p><strong>Preuves :</strong></p>
+        <ul>{agentResult.diagnosis.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        <p><strong>Action recommandée :</strong> <code>{agentResult.diagnosis.recommended_action}</code></p>
+      </div>
+      <div><h4>Supervisor Agent</h4>
+        <p><strong>Décision :</strong> {agentResult.supervisor.decision === 'recovery' ? 'Recovery' : 'Human review'}</p>
+        <p><strong>Raison :</strong> {agentResult.supervisor.reason}</p>
+      </div>
+      {agentResult.supervisor.decision === 'human_review' && <p className="notice notice-error"><strong>Intervention humaine requise.</strong></p>}
+      {agentResult.recovery && <div><h4>Recovery Agent</h4>
+        <p><strong>Action :</strong> <code>{agentResult.recovery.action}</code></p>
+        {Object.entries(agentResult.recovery.parameters).map(([key, value]) => <p key={key}><strong>{key} :</strong> <code>{value}</code></p>)}
+        <p><strong>Raison :</strong> {agentResult.recovery.reason}</p>
+        <p><strong>Sandbox :</strong> Obligatoire</p>
+        <p><strong>Approbation humaine :</strong> Obligatoire</p>
+        <p><strong>Plan proposé par l’agent. Validation humaine requise avant toute action.</strong></p>
+      </div>}
     </div>}
     {waitingSandbox && <p role="status">Validation en bac à sable en cours… <a className="text-link" href={operationHref('sandbox', sandboxId)}>Suivre l’exécution →</a></p>}
     {latestFailure && <p className="notice notice-error" role="status">Validation refusée. {latestFailure.message}</p>}
-    {plan && (plan.decision === 'sandbox' || plan.decision === 'clarify') && !waitingSandbox && !evidence && !sandboxId && !latestFailure &&
-      <SandboxLaunch key={JSON.stringify(plan)} sourceRunId={origin.run_id} candidates={plan.recognized_columns ?? []}
-        suggestions={plan.source_column ? [plan.source_column] : plan.recognized_columns ?? []} deduplicate={!!duplicate}
+    {!unknownIncident && !waitingSandbox && !evidence && !sandboxId && !latestFailure && (duplicate || deterministicCandidates.length > 0) &&
+      <SandboxLaunch key={JSON.stringify(deterministicCandidates)} sourceRunId={origin.run_id}
+        candidates={deterministicCandidates}
+        suggestions={deterministicCandidates}
+        deduplicate={!!duplicate}
         onLaunched={runId => { setSandboxId(runId); onRefresh() }} />}
     {evidence && sandbox && <div className="agent-result">
       <p><strong>Correctif validé.</strong> {number.format(evidence.validated_rows)} lignes sur {number.format(evidence.input_rows)}
