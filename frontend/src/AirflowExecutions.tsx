@@ -88,7 +88,7 @@ export function RecoveryApproval({ row, onRefresh, onSubmitted }: {
       {recovery.backup_created && <p>Copie Delta de Bronze vérifiée</p>}
       {recovery.status !== 'approved' &&
         <a className="text-link" href={operationHref('recovery', recovery.run_id)}>
-          Suivre la reprise dans Prevyn <span aria-hidden="true">→</span>
+          Suivre la reprise dans ReFlow <span aria-hidden="true">→</span>
         </a>}
     </div>}
     {canSubmit && <form className="recovery-form" onSubmit={submit}>
@@ -152,7 +152,7 @@ function ExecutionDetail({ row, rows, onRefresh }: { row: Execution; rows: Execu
       <div className="detail-actions">
         <RunBadge row={row} />
         {incident && <a className="text-link" href={incidentHref(incident)}>Voir le dossier d’incident →</a>}
-        {kind && <a className="text-link" href={operationHref(kind, row.run_id)}>Suivre le run dans Prevyn →</a>}
+        {kind && <a className="text-link" href={operationHref(kind, row.run_id)}>Suivre le run dans ReFlow →</a>}
         {row.result?.log_url && <a className="text-link" href={row.result.log_url}
           target="_blank" rel="noreferrer">Voir les logs <span aria-hidden="true">↗</span></a>}
       </div>

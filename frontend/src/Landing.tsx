@@ -1,110 +1,129 @@
 import '@fontsource-variable/manrope/wght.css'
-import prevynSymbol from './assets/prevyn-symbol.png'
-import prevynWordmark from './assets/prevyn-wordmark.png'
+import { useEffect, useState, type CSSProperties } from 'react'
+import Brand, { brandName } from './Brand'
 import PipelineFlow from './PipelineFlow'
 import AlertTransition from './AlertTransition'
+import LandingSections, { LandingFooter } from './LandingSections'
+import { ThemeToggle } from './theme'
+import { isCompletedRecovery, loadExecutions, number, type Execution } from './airflow'
 import './landing.css'
 
-const workspaceLinks = [
-  { href: '#atelier-cloture', title: 'Atelier de clôture', detail: 'Importer un CSV ou essayer une démonstration.', mark: '↑' },
-  { href: '#reception', title: 'Boîte de réception', detail: 'Retrouver les incidents et la prochaine action.', mark: '↳' },
-  { href: '#airflow', title: 'Exécutions Airflow', detail: 'Consulter les résultats et les reprises validées.', mark: '≋' },
-]
+const capabilities = ['Ingestion Bronze', 'Contrôles qualité Silver', 'Score de risque', 'Diagnostic par règles',
+  'Agents IA encadrés', 'Bac à sable', 'Approbation humaine', 'Rapports Gold', 'Passation d’équipe']
 
-const recoverySteps = [
-  { title: 'Comprendre l’incident', detail: 'Ouvrir le dossier et consulter la cause signalée et les preuves collectées.' },
-  { title: 'Tester le correctif', detail: 'Vérifier le résultat des contrôles sur une copie des données.' },
-  { title: 'Approuver la reprise', detail: 'Une personne valide la relance après avoir examiné le test.' },
-  { title: 'Contrôler les totaux', detail: 'Suivre la clôture et examiner tout écart entre les débits et les crédits.' },
-]
+const layers = {
+  bronze: { label: 'Bronze', detail: 'Les transactions brutes sont ingérées et versionnées en tables Delta.' },
+  silver: { label: 'Silver', detail: 'Le schéma et la qualité sont contrôlés. Le prédicteur estime le risque de panne avant le nettoyage.' },
+  gold: { label: 'Gold', detail: 'Les rapports par compte et par marchand sont publiés après le contrôle des débits et des crédits.' },
+}
+type Layer = keyof typeof layers
+const fanCards = 13
+
+function LayerWindow() {
+  const [layer, setLayer] = useState<Layer | null>(null)
+  return <section className="layer-window" id="pipeline" aria-labelledby="pipeline-feature-title" data-layer={layer ?? 'all'}>
+    <div className="layer-window-bar" aria-hidden="true"><span><i /><i /><i /></span><b>✦</b></div>
+    <div className="layer-window-copy">
+      <h2 id="pipeline-feature-title">De la donnée<br />brute<br /><span>à l’alerte.</span></h2>
+      <p>La clôture bancaire ingère les données, les transforme et contrôle les résultats. Le prédicteur estime le risque de panne pour chaque tâche.</p>
+      <div className="layer-tabs" role="group" aria-label="Couches du pipeline">
+        {(Object.keys(layers) as Layer[]).map(key => <button key={key} type="button" aria-pressed={layer === key}
+          onClick={() => setLayer(current => current === key ? null : key)}>{layers[key].label}</button>)}
+      </div>
+      <p className="layer-detail" aria-live="polite">{layer ? layers[layer].detail : 'Choisissez une couche pour la découvrir.'}</p>
+    </div>
+    <div className="signal-fan" aria-hidden="true">
+      {Array.from({ length: fanCards }, (_, index) => <span key={index}
+        style={{ '--angle': `${-78 + index * (186 / (fanCards - 1))}deg`, '--i': index } as CSSProperties} />)}
+    </div>
+  </section>
+}
+
+function useCountUp(target: number | null) {
+  const [value, setValue] = useState(0)
+  useEffect(() => {
+    if (target === null) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setValue(target); return }
+    let frame = 0
+    const start = performance.now()
+    const tick = (now: number) => {
+      const progress = Math.min((now - start) / 1200, 1)
+      setValue(Math.round(target * (1 - (1 - progress) ** 3)))
+      if (progress < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [target])
+  return value
+}
+
+function Stat({ value, label }: { value: number | null; label: string }) {
+  const shown = useCountUp(value)
+  return <div className="live-stat"><strong>{value === null ? '—' : number.format(shown)}</strong><span>{label}</span></div>
+}
+
+function LiveStats({ rows, status }: { rows: Execution[]; status: ApiStatus }) {
+  const ready = status === 'online'
+  const silver = rows.filter(row => row.source === 'pipeline' && row.task_id === 'silver_clean' && row.result)
+  return <section className="live-stats" aria-label="Activité enregistrée">
+    <p className="live-stats-label"><span className="landing-live" data-status={status} aria-hidden="true" />
+      {status === 'online' ? 'Données Airflow enregistrées' : status === 'loading' ? 'Chargement des données…' : 'Données indisponibles'}</p>
+    <Stat value={ready ? rows.length : null} label="exécutions suivies" />
+    <Stat value={ready ? silver.length : null} label="contrôles Silver" />
+    <Stat value={ready ? rows.filter(row => row.diagnosis).length : null} label="incidents diagnostiqués" />
+    <Stat value={ready ? rows.filter(isCompletedRecovery).length : null} label="reprises terminées" />
+  </section>
+}
+
+export type ApiStatus = 'loading' | 'online' | 'offline'
 
 export default function Landing() {
+  const [rows, setRows] = useState<Execution[]>([])
+  const [status, setStatus] = useState<ApiStatus>('loading')
+  useEffect(() => {
+    const request = new AbortController()
+    loadExecutions(request.signal)
+      .then(executions => { setRows(executions); setStatus('online') })
+      .catch(() => { if (!request.signal.aborted) setStatus('offline') })
+    return () => request.abort()
+  }, [])
+
   return <div className="landing">
     <header className="landing-header">
-      <a className="landing-brand" href="#accueil" aria-label="Prevyn, accueil">
-        <img className="landing-brand-symbol" src={prevynSymbol} alt="" width="386" height="300" />
-        <img className="landing-brand-wordmark" src={prevynWordmark} alt="" width="295" height="153" />
-      </a>
+      <a className="landing-brand" href="#accueil" aria-label={`${brandName}, accueil`}><Brand size={28} /></a>
       <nav className="landing-links" aria-label="Navigation principale">
         <a className="landing-nav" href="#pipeline">Pipeline</a>
-        <a className="landing-nav" href="#alertes">Analyse des alertes</a>
+        <a className="landing-nav" href="#alertes">Alertes</a>
         <a className="landing-nav" href="#reprise">Reprise</a>
         <a className="landing-nav" href="#agents">Agents IA</a>
       </nav>
-      <a className="landing-action" href="#supervision">Supervision <span aria-hidden="true">↗</span></a>
+      <div className="landing-header-actions">
+        <ThemeToggle />
+        <a className="landing-action" href="#supervision">Tableau de bord <span aria-hidden="true">↗</span></a>
+      </div>
     </header>
     <main className="landing-main">
       <section className="landing-hero" aria-labelledby="landing-title">
         <PipelineFlow />
         <div className="landing-copy">
-          <p className="landing-kicker landing-kicker-hero">Supervision des pipelines de données</p>
+          <p className="landing-kicker">Supervision des pipelines de données</p>
           <h1 id="landing-title">Suivez vos pipelines.<br /><span>Anticipez les pannes.</span></h1>
-          <p className="landing-summary">Suivez les alertes de la clôture bancaire, consultez les résultats Airflow et approuvez les reprises validées.</p>
+          <p className="landing-summary">Explorez les alertes de la clôture bancaire, comprenez les facteurs de risque et comparez les prédictions aux résultats Airflow.</p>
           <div className="landing-actions">
             <a className="landing-action" href="#supervision">Accéder au tableau de bord <span aria-hidden="true">→</span></a>
-            <a className="landing-action landing-action-secondary" href="#pipeline">Explorer le pipeline <span aria-hidden="true">↓</span></a>
+            <a className="landing-action landing-action-ghost" href="#pipeline">Explorer le pipeline <span aria-hidden="true">↓</span></a>
           </div>
         </div>
       </section>
-      <section className="pipeline-feature" id="pipeline" aria-labelledby="pipeline-feature-title">
-        <div className="pipeline-window-copy">
-          <h2 id="pipeline-feature-title">De la donnée brute<br /><span>à l’alerte.</span></h2>
-          <p>La clôture bancaire ingère les données, les transforme et contrôle les résultats. Le prédicteur estime le risque avant le nettoyage Silver.</p>
-          <a className="landing-action landing-action-secondary" href="#pipeline-cloture">Voir les étapes <span aria-hidden="true">↗</span></a>
-        </div>
-        <div className="landing-panel pipeline-window">
-          <div className="pipeline-window-top"><span>Pipeline de clôture</span><span>Airflow</span></div>
-          <ol className="pipeline-stages" aria-label="Étapes du pipeline">
-            <li><strong>Bronze</strong><span>Ingestion</span></li>
-            <li><strong>Silver</strong><span>Nettoyage et qualité</span></li>
-            <li><strong>Gold</strong><span>Rapports et clôture</span></li>
-          </ol>
-        </div>
-      </section>
+      <div className="capability-ticker" aria-label="Fonctionnalités">
+        <ul>{[...capabilities, ...capabilities].map((item, index) =>
+          <li key={index} aria-hidden={index >= capabilities.length}>{item}</li>)}</ul>
+      </div>
+      <LayerWindow />
+      <LiveStats rows={rows} status={status} />
       <AlertTransition />
-      <section className="landing-recovery landing-panel" id="reprise" aria-labelledby="landing-recovery-title">
-        <header className="landing-section-heading">
-          <h2 id="landing-recovery-title">De l’incident <span>à la reprise.</span></h2>
-          <a className="landing-action landing-action-secondary" href="#reception">Voir les incidents <span aria-hidden="true">↗</span></a>
-        </header>
-        <ol className="landing-recovery-steps">
-          {recoverySteps.map(step => <li key={step.title}><h3>{step.title}</h3><p>{step.detail}</p></li>)}
-        </ol>
-      </section>
-      <section className="landing-agents" id="agents" aria-labelledby="landing-agents-title">
-        <header className="landing-section-heading">
-          <h2 id="landing-agents-title">Les agents de <span>Prevyn.</span></h2>
-          <a className="landing-action landing-action-secondary" href="#incidents">Ouvrir un dossier <span aria-hidden="true">↗</span></a>
-        </header>
-        <div className="landing-agent-list">
-          <article className="landing-panel landing-agent">
-            <span className="landing-panel-icon" aria-hidden="true">◎</span>
-            <h3>Agent de diagnostic</h3>
-            <p>Il examine les indices collectés et aide à proposer une vérification, par exemple tester le renommage d’une colonne sur une copie.</p>
-          </article>
-          <article className="landing-panel landing-agent">
-            <span className="landing-panel-icon" aria-hidden="true">↳</span>
-            <h3>Agent de passation</h3>
-            <p>Il sélectionne les faits vérifiés du dossier et prépare un résumé à copier avec la prochaine action à transmettre.</p>
-          </article>
-        </div>
-      </section>
-      <nav className="landing-workspace" aria-labelledby="workspace-links-title">
-        <h2 id="workspace-links-title">Ouvrir un espace de travail</h2>
-        <div className="landing-workspace-links">{workspaceLinks.map(link => <a className="landing-panel workspace-tile" key={link.href} href={link.href}>
-          <span className="landing-panel-icon" aria-hidden="true">{link.mark}</span>
-          <strong>{link.title}</strong><p>{link.detail}</p>
-          <span className="workspace-tile-arrow" aria-hidden="true">↗</span>
-        </a>)}</div>
-      </nav>
+      <LandingSections />
     </main>
-    <footer className="landing-footer">
-      <a className="landing-brand" href="#accueil" aria-label="Prevyn, retour en haut">
-        <img className="landing-brand-symbol" src={prevynSymbol} alt="" width="386" height="300" />
-        <img className="landing-brand-wordmark" src={prevynWordmark} alt="" width="295" height="153" />
-      </a>
-      <span>DataRescue · Supervision de la clôture bancaire</span>
-      <a className="landing-nav" href="#supervision">Tableau de bord <span aria-hidden="true">↗</span></a>
-    </footer>
+    <LandingFooter status={status} />
   </div>
 }

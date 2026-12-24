@@ -1,8 +1,8 @@
 export default function AlertTransition() {
   return <section className="landing-panel alert-scene" id="alertes" aria-labelledby="alert-reveal-title">
     <figure className="alert-feature">
-      <img src="/alert-prevyn-transparent.png"
-        alt="Une main dans des reflets rouges. Repérez le signal. Comprenez l’alerte. Analyse des alertes · Prevyn."
+      <img src="/alert-signal.png"
+        alt="Une main dans des reflets rouges. Repérez le signal. Comprenez l’alerte."
         loading="lazy" width="1672" height="941" />
     </figure>
     <div className="alert-reveal">

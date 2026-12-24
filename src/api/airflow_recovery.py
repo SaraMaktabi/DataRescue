@@ -23,7 +23,7 @@ def airflow_request(root: Path, path: str, method: str = "GET", body: dict | Non
     user = os.environ.get("DATARESCUE_AIRFLOW_USER") or defaults.get("DATARESCUE_AIRFLOW_USER")
     password = os.environ.get("DATARESCUE_AIRFLOW_PASSWORD") or defaults.get("DATARESCUE_AIRFLOW_PASSWORD")
     if not user or not password:
-        raise AirflowUnavailable("Renseigne les identifiants Airflow dans la configuration de Prevyn.")
+        raise AirflowUnavailable("Renseigne les identifiants Airflow dans la configuration de ReFlow.")
     auth = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
     headers = {"Authorization": f"Basic {auth}", "Content-Type": "application/json", "Accept": "application/json"}
     endpoint = f"{base_url.rstrip('/')}/api/v1/{path}"

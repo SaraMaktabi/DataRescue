@@ -1,0 +1,113 @@
+/* Fichier généré par scripts/generate-dark-theme.mjs : ne pas modifier à la main. */
+:root[data-theme="dark"] .app { color-scheme: dark; }
+
+/* style.css */
+:root[data-theme="dark"] .app { --canvas: #1f1d19; --surface: #212121; --ink: #dcd4d8; --dim: #a59b9e; --line: #332926; --accent: #ef7485; --red: #e95063; }
+:root[data-theme="dark"] .button-primary:enabled:hover { background: #f58f9e; }
+:root[data-theme="dark"] .text-link:hover { color: #ee798a; }
+:root[data-theme="dark"] .notice-error { color: #f57f92; }
+:root[data-theme="dark"] .neutral { --tone: #baaeb4; --tint: #1b1717; }
+:root[data-theme="dark"] .rose { --tone: #f47a8e; --tint: #2d0d11; }
+:root[data-theme="dark"] .amber { --tone: #fbab6c; --tint: #28190c; }
+:root[data-theme="dark"] .mint { --tone: #8affd6; --tint: #131e18; }
+:root[data-theme="dark"] .app :is(input, select) { border: 1px solid #3e3133; }
+:root[data-theme="dark"] .app input::placeholder { color: #9a8f93; }
+:root[data-theme="dark"] .result-count { background: #1b1717; }
+:root[data-theme="dark"] .result-item:hover { background: #221919; }
+:root[data-theme="dark"] .result-item[aria-pressed="true"] { background: #2f0e11; }
+:root[data-theme="dark"] .task-error { background: #2d0d0f; color: #f291a1; }
+:root[data-theme="dark"] .difference-card { background: #241919; }
+:root[data-theme="dark"] .sandbox-rename code { background: #1f1819; }
+:root[data-theme="dark"] .recovery-box { border: 1px solid #3a2024; background: #22181a; }
+:root[data-theme="dark"] .pipeline-view { background: #212121; }
+:root[data-theme="dark"] .stage { --stage: #ffb986; --tab: #ffa03b; }
+:root[data-theme="dark"] .stage:nth-child(2) { --stage: #81b9f9; --tab: #81b9f9; }
+:root[data-theme="dark"] .stage:nth-child(3) { --stage: #ffe68e; --tab: #ffe62e; }
+:root[data-theme="dark"] .stage::before { background: #f27488; }
+:root[data-theme="dark"] .stage h3 { border: 1px solid #181213; background: #212121; }
+:root[data-theme="dark"] .stage-folder { border: 1px solid #181213; background: #212121; }
+:root[data-theme="dark"] .stage li { border: 1px solid #332727; background: #212121; }
+
+/* workbench.css */
+:root[data-theme="dark"] .app { --canvas: #1e191b; --line: #32252b; --ink: #d9cfda; --dim: #a599a1; --accent: #df839b; --muted-plum: #1a1318; }
+:root[data-theme="dark"] .inbox-controls { background: linear-gradient(115deg, #1b1218, #23181e); }
+:root[data-theme="dark"] .incident-owner { color: #c69dbd; }
+:root[data-theme="dark"] .incident-path li { border-top: 3px solid #342731; }
+:root[data-theme="dark"] .incident-path li[data-state="done"] { border-color: #7cc5a8; color: #9bd6c0; }
+:root[data-theme="dark"] .incident-path li[data-state="current"] { border-color: #b25e84; color: #da84ab; background: #21141a; }
+:root[data-theme="dark"] .incident-path li[data-state="blocked"] { border-color: #d7788c; color: #e490a9; }
+:root[data-theme="dark"] .handoff-panel { border-color: #3a2145; background: linear-gradient(120deg, #1f1421, #330f33 88%); }
+:root[data-theme="dark"] .handoff-mark { background: #b890c2; }
+:root[data-theme="dark"] .handoff-button { background: #b890c2; }
+:root[data-theme="dark"] .handoff-result { border: 1px solid #33193b; background: #212121; }
+:root[data-theme="dark"] .handoff-next { border-inline-start: 3px solid #8d5c95; }
+:root[data-theme="dark"] .handoff-next > span { color: #b38eba; }
+:root[data-theme="dark"] .team-notes li { background: #20171d; }
+:root[data-theme="dark"] .csv-preview { background: #151d17; color: #a1d5bf; }
+:root[data-theme="dark"] .csv-preview li { background: #212121; }
+
+/* overview.css */
+:root[data-theme="dark"] .overview { --chart-success: #83c5b0; --chart-failed: #cb6883; --chart-active: #c99152; }
+:root[data-theme="dark"] .activity-bars button:is(:hover, [aria-pressed="true"]) { background: #40243863; }
+
+/* filters.css */
+:root[data-theme="dark"] .filter-input { color: #aa798f; }
+:root[data-theme="dark"] .app .filter-input :is(input, select) { border: 1px solid #3b2833; background: #211a1f; }
+:root[data-theme="dark"] .app .filter-input :is(input, select):focus { border-color: #914f6b; }
+:root[data-theme="dark"] .segmented-control { border: 1px solid #341c2b; background: #1b1419; }
+:root[data-theme="dark"] .segmented-control button[aria-pressed="true"] { border-color: #442638; color: #df97b0; }
+:root[data-theme="dark"] .segmented-control button > span { background: #35202f; }
+:root[data-theme="dark"] .segmented-control button[aria-pressed="true"] > span { background: #1d1217; }
+
+/* incident-inbox.css */
+:root[data-theme="dark"] .inbox-status { color: #de99ac; background: #211016; }
+:root[data-theme="dark"] .inbox-status-active { color: #ddb98a; background: #46320f; }
+:root[data-theme="dark"] .inbox-status-done { color: #a2dbc3; background: #1c3621; }
+
+/* incident-dossiers.css */
+:root[data-theme="dark"] .dossier-list a:hover,
+:root[data-theme="dark"] .dossier-list a[aria-current] { background: #2d0d16; color: #e689a4; }
+:root[data-theme="dark"] .dossier-status { background: #181215; color: #c7abba; }
+:root[data-theme="dark"] .dossier-status.dossier-success { background: #1c3621; color: #a2dbc3; }
+:root[data-theme="dark"] .dossier-status.dossier-alert { background: #1f0f13; color: #e590a4; }
+:root[data-theme="dark"] .dossier-compare > div { background: #20181b; }
+:root[data-theme="dark"] .dossier-compare > div + div { background: #151d16; }
+:root[data-theme="dark"] .agent-evidence { background: #20181b; }
+:root[data-theme="dark"] .dossier-timeline li::before { background: #735b63; }
+:root[data-theme="dark"] .dossier-timeline li.dossier-success::before { background: #8bc9aa; }
+:root[data-theme="dark"] .dossier-timeline li.dossier-alert::before { background: #e07993; }
+
+/* closing-studio.css */
+:root[data-theme="dark"] .studio-hero { border: 1px solid #cca8b1; }
+:root[data-theme="dark"] .studio-route li { border-top: 1px solid #905261; }
+:root[data-theme="dark"] .studio-route li::before { background: #660017; }
+:root[data-theme="dark"] .studio-option { background: #212121; }
+:root[data-theme="dark"] .studio-option:has(input:checked) { border-color: #d67184; background: #300e18; }
+:root[data-theme="dark"] .studio-option:hover { border-color: #d67184; }
+:root[data-theme="dark"] .studio-mark { background: #181218; color: #b793bb; }
+:root[data-theme="dark"] .studio-mark-gold_balanced { background: #1c3621; color: #9dd8c0; }
+:root[data-theme="dark"] .studio-mark-gold_mismatch { background: #1f0f13; color: #e38ba0; }
+:root[data-theme="dark"] .import-format { border: 1px solid #361c2d; background: #21141c; color: #c986a2; }
+:root[data-theme="dark"] .import-drop { border: 1px dashed #804666; background: radial-gradient(ellipse at 10% 30%, #1a1017, transparent 70%),
+    radial-gradient(circle, #85436545 1px, transparent 1.4px) right 8px top 7px / 18px 18px,
+    #241721; }
+:root[data-theme="dark"] .import-drop:is([data-dragging="true"], :focus-within) { border-color: #d486a1; }
+:root[data-theme="dark"] .import-drop[data-dragging="true"] { background-color: #3c162a; }
+:root[data-theme="dark"] .import-drop-icon { border: 1px solid #bc7491; background: linear-gradient(145deg, #d192b6, #d1809e); }
+:root[data-theme="dark"] .import-picker { border-color: #4c2b3e; background: #212121; color: #dda0bb; }
+:root[data-theme="dark"] .import-picker:enabled:hover { border-color: #d486a1; background: #300e1f; }
+:root[data-theme="dark"] .import-status > span { border: 2px solid #4c293c; }
+:root[data-theme="dark"] .import-launch:disabled { border-color: #36212d; background: #181216; color: #af97a7; }
+:root[data-theme="dark"] .studio-state { background: #181514; color: #b0a6aa; }
+:root[data-theme="dark"] .studio-state-success { background: #1c3621; color: #a2dbc3; }
+:root[data-theme="dark"] .studio-state-failed,
+:root[data-theme="dark"] .studio-state-upstream_failed { background: #1f0f13; color: #e590a4; }
+:root[data-theme="dark"] .studio-state-running,
+:root[data-theme="dark"] .studio-state-queued,
+:root[data-theme="dark"] .studio-state-up_for_retry { background: #49320f; color: #e6bc85; }
+:root[data-theme="dark"] .studio-verdict { background: #131c15; color: #a2dbc3; }
+:root[data-theme="dark"] .studio-verdict-alert { background: #221016; color: #e590a4; }
+
+/* Réglages manuels */
+:root[data-theme="dark"] .button-primary { background: #d4203f; color: #fff; }
+:root[data-theme="dark"] .button-primary:enabled:hover { background: #e83a57; }

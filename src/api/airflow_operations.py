@@ -1,4 +1,4 @@
-"""Commandes locales et suivi des exécutions depuis Prevyn."""
+"""Commandes locales et suivi des exécutions depuis ReFlow."""
 
 import csv
 import json

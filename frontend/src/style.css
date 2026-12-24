@@ -6,6 +6,38 @@
 }
 
 * { box-sizing: border-box; }
+
+:root[data-theme="dark"] .app { --glow-rose: #3a1424; --glow-violet: #22143a; --glow-rose-soft: #2a1019; }
+
+/* Logo ReFlow : image utilisée comme masque, colorée par la couleur du texte. */
+.brand-mask {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  background: currentColor;
+  -webkit-mask: var(--brand-src) center / contain no-repeat;
+  mask: var(--brand-src) center / contain no-repeat;
+}
+
+/* Bouton de changement de thème (accueil et tableau de bord). */
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  transition: transform .25s, background .25s;
+}
+.theme-toggle:hover { transform: rotate(-12deg); }
+.theme-toggle svg { grid-area: 1 / 1; transition: opacity .25s, transform .35s; }
+.theme-toggle-sun { opacity: 0; transform: rotate(-90deg) scale(.6); }
+:root[data-theme="dark"] .theme-toggle-sun { opacity: 1; transform: none; }
+:root[data-theme="dark"] .theme-toggle-moon { opacity: 0; transform: rotate(90deg) scale(.6); }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 h1, h2, h3, h4, p { margin: 0; }
 button, input, select { font: inherit; }
@@ -20,6 +52,9 @@ button:disabled { cursor: default; opacity: .58; }
   --line: #e5dedc;
   --accent: #ad1429;
   --red: #d61b32;
+  --glow-rose: #ffe1e8;
+  --glow-violet: #f3e8ff;
+  --glow-rose-soft: #ffeef2;
   display: grid;
   grid-template-columns: 214px minmax(0, 1fr);
   min-height: 100vh;
@@ -31,7 +66,13 @@ button:disabled { cursor: default; opacity: .58; }
   min-width: 0;
   min-height: calc(100vh - 20px);
   border-radius: 24px;
-  background: var(--canvas);
+  /* Halos doux, comme le fond de la page d'accueil. */
+  background:
+    radial-gradient(ellipse 55% 38% at 18% 0%, var(--glow-rose) 0%, transparent 70%),
+    radial-gradient(ellipse 45% 34% at 100% 8%, var(--glow-violet) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 40% at 70% 100%, var(--glow-rose-soft) 0%, transparent 70%),
+    var(--canvas);
+  background-attachment: fixed;
   color: var(--ink);
 }
 

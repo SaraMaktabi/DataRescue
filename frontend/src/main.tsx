@@ -5,17 +5,19 @@ import AirflowExecutions from './AirflowExecutions'
 import ClosingStudio from './ClosingStudio'
 import IncidentDossiers from './IncidentDossiers'
 import IncidentInbox from './IncidentInbox'
-import prevynSymbol from './assets/prevyn-symbol.png'
+import Brand, { brandName } from './Brand'
+import { ThemeToggle } from './theme'
 import { type Execution, date, loadExecutions } from './airflow'
 import { Overview, Pipeline } from './Supervision'
 import './style.css'
 import './workbench.css'
 import './overview.css'
 import './filters.css'
+import './theme-dark.css'
 
 const pages = {
   '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suis les clôtures bancaires, les alertes et les reprises.' },
-  '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans Prevyn.' },
+  '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans ReFlow.' },
   '#reception': { title: 'Boîte de réception', subtitle: 'Vérifie les incidents en attente et retrouve leur prochaine action.' },
   '#incidents': { title: 'Dossiers d’incident', subtitle: 'Retrouve le diagnostic, le correctif et les échanges d’équipe.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
@@ -64,15 +66,18 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
       document.getElementById('dashboard-main')?.focus()
     }}>Aller au contenu</a>
     <aside className="dashboard-sidebar">
-      <a className="sidebar-brand" href="#supervision"><img src={prevynSymbol} alt="" width="32" height="25" /> Prevyn</a>
-      <nav aria-label="Navigation de Prevyn">
+      <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
+      <nav aria-label={`Navigation de ${brandName}`}>
         {primaryPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
         <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
           <summary>Outils techniques</summary>
           {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
         </details>
       </nav>
-      <a className="sidebar-home" href="#accueil">Retour à l’accueil <span aria-hidden="true">↗</span></a>
+      <div className="sidebar-footer">
+        <a className="sidebar-home" href="#accueil">Retour à l’accueil <span aria-hidden="true">↗</span></a>
+        <ThemeToggle className="sidebar-theme" />
+      </div>
     </aside>
     <main id="dashboard-main" tabIndex={-1}>
       <div className="dashboard-content">

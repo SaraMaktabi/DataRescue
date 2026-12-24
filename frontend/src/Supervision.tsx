@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import Brand from './Brand'
 import {
   type Execution, approvalCandidates, airflowUrl, date, decisionLabel, executionKey, executionsHref,
   incidentHref, isCompletedRecovery, number, score, taskNames,
@@ -63,7 +64,7 @@ export function Overview({ rows }: { rows: Execution[] }) {
       <section className="bank-card" aria-labelledby="latest-score-title">
         <div className="bank-card-top">
           <h2 id="latest-score-title">Dernière prévision Silver</h2>
-          <span className="bank-wordmark" aria-hidden="true">Prevyn</span>
+          <span className="bank-wordmark"><Brand size={20} /></span>
         </div>
         <div className="bank-card-hardware" aria-hidden="true">
           <span className="bank-chip" /><span className="bank-contactless"><i /><i /><i /></span>

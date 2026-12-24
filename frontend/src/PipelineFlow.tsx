@@ -63,7 +63,7 @@ export default function PipelineFlow() {
       ctx.moveTo(end + 9, center)
       ctx.lineTo(end, center - 5)
       ctx.lineTo(end, center + 5)
-      ctx.fillStyle = '#ffac82'
+      ctx.fillStyle = '#e8533f'
       ctx.fill()
 
       if (!motion.matches) {
@@ -71,7 +71,7 @@ export default function PipelineFlow() {
           const x = (time * (.13 + index % 3 * .015) + index / streams.length) % .94
           ctx.beginPath()
           ctx.arc(x * width, center + position(x, index, time) * amplitude, 1.9, 0, 2 * Math.PI)
-          ctx.fillStyle = x < merge ? color : '#ffe3cc'
+          ctx.fillStyle = x < merge ? color : '#ff5470'
           ctx.shadowColor = ctx.fillStyle
           ctx.fill()
         })

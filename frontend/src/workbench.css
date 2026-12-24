@@ -18,7 +18,9 @@
   letter-spacing: -.05em;
 }
 
-.sidebar-brand img { object-fit: contain; }
+.sidebar-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-inline-end: 12px; }
+.sidebar-footer .sidebar-home { margin-top: 0; }
+.dashboard-sidebar .sidebar-theme { border-color: #ffffff2e; background: #ffffff10; color: #f5f1f2; }
 
 .sidebar-tools { margin: 18px 0 10px; border-top: 1px solid #ffffff24; }
 .sidebar-tools summary {

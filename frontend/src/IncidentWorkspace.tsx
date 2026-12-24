@@ -31,7 +31,7 @@ function HandoffPanel({ incident }: { incident: IncidentReference }) {
     if (!handoff) return
     try {
       await navigator.clipboard.writeText([
-        handoff.status, ...handoff.facts.map(fact => `• ${fact}`), handoff.next_step, `Dossier Prevyn : ${incident.run_id}`,
+        handoff.status, ...handoff.facts.map(fact => `• ${fact}`), handoff.next_step, `Dossier ReFlow : ${incident.run_id}`,
       ].join('\n'))
       setFeedback('Résumé copié.')
     } catch {
