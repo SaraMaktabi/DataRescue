@@ -9,6 +9,12 @@ from src.collector.airflow_events import write_run_record
 from src.llm_agent.diagnosis import DiagnosisUnavailable
 
 
+@pytest.fixture(autouse=True)
+def isolated_agent_analyses(monkeypatch, tmp_path):
+    """Keep test analyses out of the real audit trail in data/incidents/agent_analyses."""
+    monkeypatch.setattr(operations, "AGENT_ANALYSES_DIR", tmp_path / "agent_analyses")
+
+
 def test_launches_only_the_selected_closing_scenario(monkeypatch):
     calls = []
     monkeypatch.setattr(operations, "submit_run", lambda *args: calls.append(args))

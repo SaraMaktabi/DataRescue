@@ -5,6 +5,7 @@ import {
 } from './airflow'
 import { incidentAction, incidentTitle, incidentWorkflow, isTestIncident } from './incidentWorkflow'
 import IncidentAgent from './IncidentAgent'
+import ImpactGraph from './ImpactGraph'
 import { HandoffPanel, TeamPanel } from './IncidentWorkspace'
 import MemoryForecast from './MemoryForecast'
 import './incident-dossiers.css'
@@ -157,6 +158,7 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           <span>Contrôle des totaux</span><small>{reconciliation || recovery?.status === 'refused' ? 'Écart détecté'
             : recovery?.status === 'completed' ? 'Équilibrés' : 'En attente'}</small></li>
       </ol>}
+      <ImpactGraph taskId={origin.task_id} rule={diagnosis.id} />
       {((canAnalyze && !conflict) || unknownIncident) &&
         <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} unknown={unknownIncident} />}
       {conflict && !recovery && !reconciliation && <section id="recovery-decision" tabIndex={-1} className="panel dossier-section">

@@ -1,0 +1,151 @@
+/* Rayon d'impact : graphe de lignage dans le dossier d'incident. */
+.impact {
+  --imp-red: #d61b32;
+  --imp-rose: #f0607a;
+  --imp-impact-bg: #fff0f3;
+  --imp-impact-line: #f4a3b2;
+  --imp-amber: #b86a00;
+  --imp-amber-bg: #fff6e6;
+  --imp-amber-line: #f0c27a;
+  --imp-green: #1f7a4d;
+  --imp-green-bg: #eef8f2;
+  --imp-green-line: #a9d9bf;
+  --imp-idle-bg: #faf8f8;
+  --imp-idle-line: #e7e0e1;
+  --imp-idle-ink: #9a9093;
+  --imp-lane: #fbf9f9;
+  --imp-node-ink: #2a2225;
+  display: grid;
+  gap: 16px;
+  padding: clamp(16px, 2.4vw, 24px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 50% 70% at 0% 0%, #fff3f6 0%, transparent 70%),
+    var(--surface);
+}
+
+:root[data-theme="dark"] .impact {
+  --imp-red: #ff4d67;
+  --imp-rose: #ff8fa3;
+  --imp-impact-bg: #2c1219;
+  --imp-impact-line: #7a2c3d;
+  --imp-amber: #f3b34c;
+  --imp-amber-bg: #2a1f0e;
+  --imp-amber-line: #6e5122;
+  --imp-green: #5fd49a;
+  --imp-green-bg: #10241a;
+  --imp-green-line: #24583d;
+  --imp-idle-bg: #1d1a1c;
+  --imp-idle-line: #322c2f;
+  --imp-idle-ink: #7d7377;
+  --imp-lane: #191618;
+  --imp-node-ink: #f3eef0;
+  background:
+    radial-gradient(ellipse 50% 70% at 0% 0%, #2a1018 0%, transparent 70%),
+    var(--surface);
+}
+
+.impact-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; }
+.impact-head > div { display: grid; gap: 7px; max-width: 62ch; }
+.impact-kicker {
+  display: inline-flex; align-items: center; gap: 8px; width: fit-content;
+  font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--imp-red);
+}
+.impact-kicker i { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--imp-red); }
+.impact-kicker i::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid var(--imp-red);
+  animation: impact-ping 1.8s ease-out infinite;
+}
+.impact-head h3 { font-size: clamp(1.05rem, 1.6vw, 1.3rem); line-height: 1.25; letter-spacing: -.03em; }
+.impact-head h3 em { font-style: normal; color: var(--imp-red); }
+.impact-head p { font-size: .86rem; line-height: 1.5; color: var(--dim); }
+
+.impact-counts { display: flex; gap: 8px; margin: 0; }
+.impact-counts > div {
+  display: grid; gap: 2px; min-width: 74px; padding: 9px 12px; border-radius: 12px;
+  border: 1px solid var(--imp-idle-line); background: var(--imp-idle-bg);
+}
+.impact-counts dt { font-size: .68rem; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
+.impact-counts dd { margin: 0; font-size: 1.45rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.impact-counts [data-state="origin"] { border-color: var(--imp-impact-line); background: var(--imp-impact-bg); }
+.impact-counts [data-state="origin"] dd { color: var(--imp-red); }
+.impact-counts [data-state="impact"] dd { color: var(--imp-rose); }
+.impact-counts [data-state="blocked"] { border-color: var(--imp-amber-line); background: var(--imp-amber-bg); }
+.impact-counts [data-state="blocked"] dd { color: var(--imp-amber); }
+.impact-counts [data-state="healthy"] dd { color: var(--imp-green); }
+
+.impact-canvas { overflow-x: auto; margin: 0 -4px; padding: 0 4px; scrollbar-width: thin; }
+.impact-canvas svg { display: block; width: 100%; min-width: 720px; height: auto; font-family: inherit; }
+
+.impact-lane rect { fill: var(--imp-lane); }
+.impact-lane text { fill: var(--dim); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+
+.impact-edge { fill: none; stroke: var(--imp-idle-line); stroke-width: 1.6; transition: opacity .2s; }
+.impact-edge[data-state="healthy"] { stroke: var(--imp-green-line); stroke-width: 2; }
+.impact-edge[data-state="impact"] {
+  stroke: var(--imp-rose); stroke-width: 2.4; stroke-dasharray: 7 7;
+  animation: impact-flow 1s linear infinite, impact-reveal .5s ease-out both;
+  animation-delay: 0s, var(--d);
+}
+.impact-edge[data-dim] { opacity: .18; }
+
+.impact-node { cursor: default; outline: none; transition: opacity .2s; }
+.impact-node[data-dim] { opacity: .32; }
+.impact-box { fill: var(--imp-idle-bg); stroke: var(--imp-idle-line); stroke-width: 1.2; transition: stroke-width .2s; }
+.impact-dot { fill: var(--imp-idle-line); }
+.impact-name { fill: var(--imp-idle-ink); font-size: 12.5px; font-weight: 750; letter-spacing: -.01em; }
+.impact-id { fill: var(--imp-idle-ink); font-size: 9.5px; font-family: ui-monospace, monospace; opacity: .8; }
+.impact-node:is(:hover, :focus-visible) .impact-box { stroke-width: 2.4; }
+
+.impact-node[data-state="origin"] .impact-box { fill: var(--imp-red); stroke: var(--imp-red); }
+.impact-node[data-state="origin"] .impact-dot { fill: #fff; }
+.impact-node[data-state="origin"] :is(.impact-name, .impact-id) { fill: #fff; }
+.impact-pulse { fill: none; stroke: var(--imp-red); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: impact-halo 2s ease-out infinite; }
+
+.impact-node[data-state="impact"] .impact-box { fill: var(--imp-impact-bg); stroke: var(--imp-impact-line); }
+.impact-node[data-state="impact"] .impact-dot { fill: var(--imp-rose); }
+.impact-node[data-state="impact"] .impact-name { fill: var(--imp-node-ink); }
+.impact-node[data-state="impact"] .impact-id { fill: var(--imp-red); }
+
+.impact-node[data-state="blocked"] .impact-box { fill: var(--imp-amber-bg); stroke: var(--imp-amber-line); stroke-dasharray: 5 4; }
+.impact-node[data-state="blocked"] .impact-dot { fill: var(--imp-amber); }
+.impact-node[data-state="blocked"] .impact-name { fill: var(--imp-node-ink); }
+.impact-node[data-state="blocked"] .impact-id { fill: var(--imp-amber); }
+
+.impact-node[data-state="healthy"] .impact-box { fill: var(--imp-green-bg); stroke: var(--imp-green-line); }
+.impact-node[data-state="healthy"] .impact-dot { fill: var(--imp-green); }
+.impact-node[data-state="healthy"] .impact-name { fill: var(--imp-node-ink); }
+.impact-node[data-state="healthy"] .impact-id { fill: var(--imp-green); }
+
+.impact-node:is([data-state="impact"], [data-state="blocked"]) { animation: impact-reveal .5s ease-out both; animation-delay: var(--d); }
+
+.impact-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.impact-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; font-size: .76rem; color: var(--dim); }
+.impact-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.impact-legend i { width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--imp-idle-line); background: var(--imp-idle-bg); }
+.impact-legend [data-state="origin"] i { border-color: var(--imp-red); background: var(--imp-red); }
+.impact-legend [data-state="impact"] i { border-color: var(--imp-impact-line); background: var(--imp-impact-bg); }
+.impact-legend [data-state="blocked"] i { border-style: dashed; border-color: var(--imp-amber); background: var(--imp-amber-bg); }
+.impact-legend [data-state="healthy"] i { border-color: var(--imp-green-line); background: var(--imp-green-bg); }
+.impact-todo { font-size: .8rem; color: var(--dim); }
+.impact-todo strong { color: var(--ink); }
+
+.impact-loading { grid-template-columns: 1fr; gap: 12px; }
+.impact-skeleton { display: block; height: 18px; width: 40%; border-radius: 8px; background: linear-gradient(90deg, var(--imp-idle-bg), var(--imp-idle-line), var(--imp-idle-bg)); background-size: 200% 100%; animation: impact-shimmer 1.3s linear infinite; }
+.impact-skeleton-wide { width: 100%; height: 190px; border-radius: 14px; }
+
+@keyframes impact-ping { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+@keyframes impact-halo { from { transform: scale(1); opacity: .7; } to { transform: scale(1.16, 1.5); opacity: 0; } }
+@keyframes impact-flow { to { stroke-dashoffset: -14; } }
+@keyframes impact-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes impact-shimmer { to { background-position: -200% 0; } }
+
+@media (max-width: 720px) {
+  .impact-counts { width: 100%; }
+  .impact-counts > div { flex: 1; min-width: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .impact :is(.impact-edge, .impact-node, .impact-pulse, .impact-skeleton), .impact-kicker i::after { animation: none !important; }
+  .impact-pulse { display: none; }
+}

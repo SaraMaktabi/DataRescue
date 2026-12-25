@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import AirflowExecutions from './AirflowExecutions'
+import AuditJournal from './AuditJournal'
 import ClosingStudio from './ClosingStudio'
 import IncidentDossiers from './IncidentDossiers'
 import IncidentInbox from './IncidentInbox'
@@ -20,11 +21,12 @@ const pages = {
   '#atelier-cloture': { title: 'Atelier de clôture', subtitle: 'Lancez, contrôlez et suivez vos scénarios dans ReFlow.' },
   '#reception': { title: 'Boîte de réception', subtitle: 'Vérifie les incidents en attente et retrouve leur prochaine action.' },
   '#incidents': { title: 'Dossiers d’incident', subtitle: 'Retrouve le diagnostic, le correctif et les échanges d’équipe.' },
+  '#journal': { title: 'Journal d’audit', subtitle: 'Chaque décision du système, avec sa source et sa trace.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
 type Page = keyof typeof pages
-const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents'] as const
+const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents', '#journal'] as const
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
@@ -103,6 +105,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
           filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
         {updated && page === '#airflow' && <AirflowExecutions key={route} rows={rows}
           filters={new URLSearchParams(route.split('?')[1])} onRefresh={refresh} />}
+        {updated && page === '#journal' && <AuditJournal rows={rows} />}
         {page === '#pipeline-cloture' && <Pipeline rows={rows} />}
       </div>
     </main>

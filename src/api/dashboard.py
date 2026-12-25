@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from src.api.airflow_operations import router as operations_router
 from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
 from src.api.airflow_runs import collected_runs
+from src.api.governance import router as governance_router
 from src.api.incident_workspace import assigned_incidents, router as incident_router
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
 from src.pipeline.recovery import (
@@ -29,6 +30,7 @@ EXPERIMENT = DATA / "xgb_detection"
 app = FastAPI(title="DataRescue")
 app.include_router(operations_router)
 app.include_router(incident_router)
+app.include_router(governance_router)
 
 SIMULATED_DIAGNOSES = {
     "memory_pressure": (
