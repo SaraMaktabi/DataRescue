@@ -55,6 +55,32 @@ def test_incompatible_action_requires_review_and_skips_recovery(monkeypatch):
     assert result["recovery"] is None
 
 
+@pytest.mark.parametrize(("action", "llm_text"), [
+    ("increase_memory", "Aplatir le payload pour limiter la memory utilisée (OOM)."),
+    ("retry_source", "Augmenter le timeout de connection."),
+    ("deduplicate", "Retirer les doublons."),
+    ("rename_column", "Missing column: colonne manquante."),
+])
+def test_llm_text_cannot_validate_its_own_action(action, llm_text):
+    self_validating = agents.DiagnosisResult(
+        cause=llm_text, confidence=0.95, evidence=[llm_text],
+        recommended_action=action, suggested_solution=llm_text, requires_human_review=False,
+    )
+    decision = agents.supervisor_agent({"error": "nested payload serialization failure"}, self_validating)
+    assert (decision.decision, decision.action_compatible) == ("human_review", False)
+
+
+@pytest.mark.parametrize(("action", "facts"), [
+    ("increase_memory", {"error": "java.lang.OutOfMemoryError: Java heap space"}),
+    ("retry_source", {"error": "Connection timeout"}),
+    ("deduplicate", {"error": "échec", "evidence": {"error_code": "duplicate_transactions"}}),
+    ("rename_column", {"error": "échec", "evidence": {"error_code": "missing_columns"}}),
+])
+def test_recorded_facts_validate_a_compatible_action(action, facts):
+    decision = agents.supervisor_agent(facts, diagnosis(action=action))
+    assert (decision.decision, decision.action_compatible) == ("recovery", True)
+
+
 def test_low_confidence_and_missing_evidence_are_incompatible():
     low_confidence = agents.supervisor_agent(INCIDENT, diagnosis(confidence=0.4))
     no_evidence = agents.supervisor_agent(INCIDENT, diagnosis().model_copy(update={"evidence": []}))

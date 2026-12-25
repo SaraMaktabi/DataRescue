@@ -81,8 +81,8 @@ def supervisor_agent(incident: dict, diagnosis: DiagnosisResult | dict) -> Super
     """Allow a recovery proposal only for a supported, compatible action.
 
     Compatibility is deliberately conservative. The LLM's confidence is not
-    enough on its own: the incident facts, diagnosis and proposed explanation
-    must contain a recognizable failure family for the candidate action.
+    enough on its own: the facts recorded by Airflow must contain a
+    recognizable failure family for the candidate action.
     """
     parsed = diagnosis if isinstance(diagnosis, DiagnosisResult) else DiagnosisResult.model_validate(diagnosis)
     if (
@@ -96,7 +96,7 @@ def supervisor_agent(incident: dict, diagnosis: DiagnosisResult | dict) -> Super
             reason="Les preuves ou la confiance sont insuffisantes.",
         )
 
-    compatibility = _action_compatibility(incident, parsed)
+    compatibility = _action_compatibility(incident, parsed.recommended_action)
     if compatibility is None:
         return SupervisorDecision(
             decision="human_review", action_compatible=False,
@@ -111,29 +111,21 @@ def supervisor_agent(incident: dict, diagnosis: DiagnosisResult | dict) -> Super
     )
 
 
-def _action_compatibility(incident: dict, diagnosis: DiagnosisResult) -> str | None:
+def _action_compatibility(incident: dict, action: str) -> str | None:
     """Return a compatibility reason, or ``None`` when compatibility is unknown.
 
-    This is a small allow-list of incident families rather than a broad
-    keyword-to-action table. Text is used only for classification; the
-    suggested solution remains explanatory data and is never executed.
+    Only the recorded error and evidence are searched. Text written by the LLM
+    is excluded, otherwise it could validate its own recommendation.
     """
-    text = " ".join(
-        str(value) for value in (
-            incident.get("error", ""), incident.get("evidence", ""),
-            diagnosis.cause, diagnosis.evidence, diagnosis.suggested_solution,
-        )
-    ).lower()
-    action = diagnosis.recommended_action
+    facts = f"{incident.get('error', '')} {incident.get('evidence', '')}".lower()
     families = {
-        "rename_column": ((), ("missing column", "missing_columns", "colonne manquante", "column missing")),
-        "deduplicate": (("duplicate", "duplicates", "doublon", "doublons"), ()),
-        "retry_source": (("source unavailable", "source unavailable", "transient", "timeout", "connection", "indisponible"), ()),
-        "increase_memory": (("memory pressure", "out of memory", "oom", "mémoire", "memory"), ()),
+        "rename_column": ("missing column", "missing_columns", "colonne manquante", "column missing"),
+        "deduplicate": ("duplicate", "doublon"),
+        "retry_source": ("source unavailable", "transient", "timeout", "connection", "indisponible"),
+        "increase_memory": ("memory", "mémoire", "oom"),
     }
-    keywords, extra_keywords = families.get(action, ((), ()))
-    if any(keyword in text for keyword in (*keywords, *extra_keywords)):
-        return f"La panne observée correspond à {action} et l'action proposée est cohérente avec les preuves."
+    if any(keyword in facts for keyword in families.get(action, ())):
+        return f"Les faits enregistrés par Airflow correspondent à l'action {action}."
     return None
 
 
