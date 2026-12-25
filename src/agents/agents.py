@@ -24,11 +24,15 @@ class DiagnosisResult(BaseModel):
     confidence: float = Field(ge=0, le=1)
     evidence: list[str]
     recommended_action: AllowedAction
+    # Explanatory text only. It is never interpreted or executed.
+    suggested_solution: str = ""
     requires_human_review: bool
 
 
 class SupervisorDecision(BaseModel):
     decision: Literal["recovery", "human_review"]
+    # Default keeps old in-memory/persisted decision payloads readable.
+    action_compatible: bool = False
     reason: str = Field(min_length=1)
 
 
@@ -57,7 +61,9 @@ def diagnosis_agent(incident: dict) -> DiagnosisResult:
             "Tu es le Diagnosis Agent de DataRescue. Analyse uniquement l'incident fourni. "
             "N'invente aucune preuve. Si les preuves manquent, choisis human_review. "
             "Actions autorisées uniquement: rename_column, deduplicate, increase_memory, "
-            "retry_source, human_review, stop_pipeline. Réponds selon le JSON Schema."
+            "retry_source, human_review, stop_pipeline. Fournis aussi suggested_solution, "
+            "qui est uniquement un texte explicatif et ne doit jamais être exécuté. "
+            "Réponds selon le JSON Schema."
         )},
         {"role": "user", "content": _incident_json(incident)},
     ], max_tokens=256, model=AGENT_MODEL)
@@ -72,7 +78,12 @@ def diagnosis_agent(incident: dict) -> DiagnosisResult:
 
 
 def supervisor_agent(incident: dict, diagnosis: DiagnosisResult | dict) -> SupervisorDecision:
-    """Allow preparation of a plan only when the diagnosis is sufficiently supported."""
+    """Allow a recovery proposal only for a supported, compatible action.
+
+    Compatibility is deliberately conservative. The LLM's confidence is not
+    enough on its own: the incident facts, diagnosis and proposed explanation
+    must contain a recognizable failure family for the candidate action.
+    """
     parsed = diagnosis if isinstance(diagnosis, DiagnosisResult) else DiagnosisResult.model_validate(diagnosis)
     if (
         parsed.requires_human_review
@@ -80,11 +91,50 @@ def supervisor_agent(incident: dict, diagnosis: DiagnosisResult | dict) -> Super
         or not parsed.evidence
         or parsed.recommended_action not in AllowedAction.__args__
     ):
-        return SupervisorDecision(decision="human_review", reason="Les preuves ou la confiance sont insuffisantes.")
+        return SupervisorDecision(
+            decision="human_review", action_compatible=False,
+            reason="Les preuves ou la confiance sont insuffisantes.",
+        )
+
+    compatibility = _action_compatibility(incident, parsed)
+    if compatibility is None:
+        return SupervisorDecision(
+            decision="human_review", action_compatible=False,
+            reason=(
+                f"{parsed.recommended_action} ne correspond pas de façon suffisamment certaine "
+                "à la panne observée."
+            ),
+        )
     return SupervisorDecision(
-        decision="recovery",
-        reason="Le diagnostic est étayé; seul un plan soumis à sandbox et approbation peut être préparé.",
+        decision="recovery", action_compatible=True,
+        reason=compatibility,
     )
+
+
+def _action_compatibility(incident: dict, diagnosis: DiagnosisResult) -> str | None:
+    """Return a compatibility reason, or ``None`` when compatibility is unknown.
+
+    This is a small allow-list of incident families rather than a broad
+    keyword-to-action table. Text is used only for classification; the
+    suggested solution remains explanatory data and is never executed.
+    """
+    text = " ".join(
+        str(value) for value in (
+            incident.get("error", ""), incident.get("evidence", ""),
+            diagnosis.cause, diagnosis.evidence, diagnosis.suggested_solution,
+        )
+    ).lower()
+    action = diagnosis.recommended_action
+    families = {
+        "rename_column": ((), ("missing column", "missing_columns", "colonne manquante", "column missing")),
+        "deduplicate": (("duplicate", "duplicates", "doublon", "doublons"), ()),
+        "retry_source": (("source unavailable", "source unavailable", "transient", "timeout", "connection", "indisponible"), ()),
+        "increase_memory": (("memory pressure", "out of memory", "oom", "mémoire", "memory"), ()),
+    }
+    keywords, extra_keywords = families.get(action, ((), ()))
+    if any(keyword in text for keyword in (*keywords, *extra_keywords)):
+        return f"La panne observée correspond à {action} et l'action proposée est cohérente avec les preuves."
+    return None
 
 
 def validate_recovery_plan(plan: RecoveryPlan | dict) -> RecoveryPlan:
