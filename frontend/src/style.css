@@ -48,6 +48,12 @@ button:disabled { cursor: default; opacity: .58; }
   --glow-rose: #ffe1e8;
   --glow-violet: #f3e8ff;
   --glow-rose-soft: #ffeef2;
+  /* Halos doux, comme l'accueil. Partagés par la page et l'onglet actif du menu. */
+  --page-background:
+    radial-gradient(ellipse 55% 38% at 18% 0%, var(--glow-rose) 0%, transparent 70%),
+    radial-gradient(ellipse 45% 34% at 100% 8%, var(--glow-violet) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 40% at 70% 100%, var(--glow-rose-soft) 0%, transparent 70%),
+    var(--canvas);
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr);
   min-height: 100vh;
@@ -59,12 +65,7 @@ button:disabled { cursor: default; opacity: .58; }
   min-width: 0;
   min-height: calc(100vh - 20px);
   border-radius: 24px;
-  /* Halos doux, comme le fond de la page d'accueil. */
-  background:
-    radial-gradient(ellipse 55% 38% at 18% 0%, var(--glow-rose) 0%, transparent 70%),
-    radial-gradient(ellipse 45% 34% at 100% 8%, var(--glow-violet) 0%, transparent 70%),
-    radial-gradient(ellipse 50% 40% at 70% 100%, var(--glow-rose-soft) 0%, transparent 70%),
-    var(--canvas);
+  background: var(--page-background);
   background-attachment: fixed;
   color: var(--ink);
 }

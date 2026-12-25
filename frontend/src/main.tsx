@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import AirflowExecutions from './AirflowExecutions'
@@ -38,6 +38,31 @@ const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incide
 const adminPages = ['#admin', '#journal'] as const
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
+
+/** Onglet clair unique : il glisse sous le lien de la page ouverte. */
+function NavTab({ page }: { page: Page }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const tab = ref.current!
+    const nav = tab.parentElement!
+    function place() {
+      const link = nav.querySelector('a[aria-current="page"]')
+      const box = link?.closest('details:not([open])') ? undefined : link?.getBoundingClientRect()
+      tab.hidden = !box // Lien absent ou menu technique replié.
+      if (!box) return
+      const origin = nav.getBoundingClientRect()
+      tab.style.top = `${box.top - origin.top + nav.scrollTop}px`
+      tab.style.left = `${box.left - origin.left + nav.scrollLeft}px`
+      tab.style.width = `${box.width}px`
+      tab.style.height = `${box.height}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [page])
+  return <span ref={ref} className="nav-tab" aria-hidden="true" />
+}
 
 function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLogout: () => void }) {
   const user = useUser()
@@ -90,6 +115,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
     <aside className="dashboard-sidebar">
       <a className="sidebar-brand" href={administer ? '#admin' : '#supervision'} aria-label={brandName}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
+        <NavTab page={page} />
         {(administer ? adminPages : primaryPages).map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
           <NavIcon page={href} /><span>{pages[href].title}</span>
           {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
