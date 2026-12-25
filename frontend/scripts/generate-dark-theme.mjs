@@ -12,7 +12,7 @@ const prefix = ':root[data-theme="dark"]'
 const keepSelector = /dashboard-sidebar|sidebar-|dossier-hero|dossier-action|bank-card|bank-score|bank-decision|bank-chip|bank-contactless|bank-wordmark|skip-link|^:root|^\*|^body|^html/
 const skipProperty = /^(box-shadow|text-shadow|mask-image|-webkit-mask)/
 // Variables de couleur déjà sombres (fond du bandeau de dossier).
-const keepProperty = /^--(plum|glow-[a-z-]+)$/
+const keepProperty = /^--(plum|glow-[a-z-]+|chart-[a-z-]+)$/
 
 function toHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255

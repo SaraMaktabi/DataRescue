@@ -8,6 +8,8 @@ import IncidentDossiers from './IncidentDossiers'
 import IncidentInbox from './IncidentInbox'
 import Brand, { brandName } from './Brand'
 import { ThemeToggle } from './theme'
+import { NavIcon } from './icons'
+import { inboxItems } from './incidentWorkflow'
 import { type Execution, date, loadExecutions } from './airflow'
 import { Overview, Pipeline } from './Supervision'
 import './style.css'
@@ -15,6 +17,7 @@ import './workbench.css'
 import './overview.css'
 import './filters.css'
 import './theme-dark.css'
+import './dashboard-polish.css'
 
 const pages = {
   '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suis les clôtures bancaires, les alertes et les reprises.' },
@@ -62,6 +65,13 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
     return () => request.abort()
   }, [revision])
 
+  const todo = updated ? inboxItems(rows, []).filter(item => item.filter === 'todo').length : 0
+
+  useEffect(() => {
+    // Sur mobile, le menu défile horizontalement : garde l'onglet actif visible.
+    document.querySelector('.dashboard-sidebar a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [page])
+
   return <div className="app">
     <a className="skip-link" href="#dashboard-main" onClick={event => {
       event.preventDefault()
@@ -70,10 +80,15 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
     <aside className="dashboard-sidebar">
       <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
-        {primaryPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
+        {primaryPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
+          <NavIcon page={href} /><span>{pages[href].title}</span>
+          {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
+        </a>)}
         <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
           <summary>Outils techniques</summary>
-          {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>{pages[href].title}</a>)}
+          {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
+            <NavIcon page={href} /><span>{pages[href].title}</span>
+          </a>)}
         </details>
       </nav>
       <div className="sidebar-footer">
@@ -82,7 +97,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
       </div>
     </aside>
     <main id="dashboard-main" tabIndex={-1}>
-      <div className="dashboard-content">
+      <div className="dashboard-content" key={page}>
         {page !== '#atelier-cloture' && <header className="page-header">
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
           <div className="refresh-control">
@@ -96,7 +111,9 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
           </div>
         </header>}
         {error && <p className="notice notice-error" role="alert">{error}</p>}
-        {loading && !updated && page !== '#atelier-cloture' && <p className="notice" role="status">Chargement des résultats Airflow…</p>}
+        {loading && !updated && page !== '#atelier-cloture' && <div className="page-skeleton" role="status" aria-label="Chargement des résultats Airflow">
+          <span /><span /><span /><span /><span className="page-skeleton-wide" /><span className="page-skeleton-wide" />
+        </div>}
         {updated && page === '#supervision' && <Overview rows={rows} />}
         {updated && page === '#reception' && <IncidentInbox rows={rows} onRefresh={refresh} />}
         {updated && page === '#incidents' && <IncidentDossiers rows={rows}

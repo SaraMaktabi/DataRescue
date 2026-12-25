@@ -166,16 +166,29 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
         <p>{number.format(diagnosis.conflicting_ids)} identifiants sur {number.format(diagnosis.duplicate_ids)} désignent des transactions différentes.</p>
         <p>Vérifie les écritures auprès de l’équipe source et consigne sa décision dans le suivi d’équipe.</p>
       </section>}
-      {(recovery || reconciliation?.id === 'R7') && <section id="recovery-decision" tabIndex={-1} className="panel dossier-section">
-        <h3>Contrôle des totaux et reprise</h3>
-        {recovery && <p>Reprise approuvée par <strong>{recovery.approved_by}</strong> le {date.format(new Date(recovery.approved_at))}.</p>}
-        {reconciliation?.id === 'R7' ? <>
-          <p><strong>Revue humaine requise.</strong> {number.format(reconciliation.non_reconciled)}{' '}
-            {reconciliation.non_reconciled === 1 ? 'journée en écart' : 'journées en écart'} sur {number.format(reconciliation.days)}.</p>
-          <ul className="dossier-differences">{reconciliation.examples.map(item => <li key={item.date}>
-            <time dateTime={item.date}>{item.date}</time><strong>{amount.format(item.difference)}</strong>
-          </li>)}</ul>
-        </> : recovery?.status === 'completed' && <p>Les totaux sont équilibrés. La reprise a publié les rapports Gold et terminé la clôture.</p>}
+      {(reconciliation?.id === 'R7' || (recovery && !(canAnalyze && !conflict))) && <section id="recovery-decision" tabIndex={-1}
+        className="panel dossier-section dossier-decision" data-tone={reconciliation?.id === 'R7' || recovery?.status === 'refused' ? 'alert'
+          : recovery?.status === 'completed' ? 'ok' : undefined}>
+        <header>
+          <span className="dossier-decision-icon" aria-hidden="true">{reconciliation?.id === 'R7' ? '!' : recovery?.status === 'completed' ? '✓' : '…'}</span>
+          <div>
+            <h3>{reconciliation?.id === 'R7' ? 'Reprise bloquée : écart de totaux' : recovery?.status === 'completed' ? 'Totaux équilibrés, clôture terminée' : 'Contrôle des totaux et reprise'}</h3>
+            <p>{reconciliation?.id === 'R7' ? 'Aucune relance n’est possible tant que débits et crédits diffèrent. Une revue humaine est obligatoire.'
+              : recovery?.status === 'completed' ? 'La reprise a publié les rapports Gold.' : recovery ? recoveryLabels[recovery.status] : ''}</p>
+          </div>
+        </header>
+        <dl className="dossier-facts">
+          {reconciliation?.id === 'R7' && <div data-tone="alert"><dt>Journées en écart</dt>
+            <dd>{number.format(reconciliation.non_reconciled)}<small> / {number.format(reconciliation.days)}</small></dd></div>}
+          {recovery && <div><dt>Approuvée par</dt><dd>{recovery.approved_by}</dd></div>}
+          {recovery && <div><dt>Le</dt><dd>{date.format(new Date(recovery.approved_at))}</dd></div>}
+        </dl>
+        {reconciliation?.id === 'R7' && reconciliation.examples.length > 0 && <ul className="dossier-differences">
+          {reconciliation.examples.map(item => <li key={item.date}>
+            <time dateTime={item.date}>{item.date}</time>
+            <span>Débits {amount.format(item.total_debits)} · Crédits {amount.format(item.total_credits)}</span>
+            <strong>{amount.format(item.difference)}</strong>
+          </li>)}</ul>}
         {recovery && recovery.status !== 'approved' && <a className="text-link" href={operationHref('recovery', recovery.run_id)}>
           Voir la reprise et ses rapports →
         </a>}

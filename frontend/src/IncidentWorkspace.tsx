@@ -123,7 +123,10 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
   }
 
   return <section className="panel dossier-section team-panel" aria-labelledby="team-title">
-    <h3 id="team-title">Suivi d’équipe</h3>
+    <header className="team-head">
+      <h3 id="team-title">Suivi d’équipe</h3>
+      {workspace && <span className="team-count">{workspace.notes.length} note{workspace.notes.length > 1 ? 's' : ''}</span>}
+    </header>
     {loading && <p role="status">Chargement du suivi…</p>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {!loading && !workspace && <button className="button button-secondary" type="button" onClick={() => {
@@ -131,34 +134,44 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
       setLoading(true)
       setRevision(value => value + 1)
     }}>Réessayer</button>}
-    {workspace && <>
-      <form className="assignment-form" onSubmit={event => { event.preventDefault(); void save('assignment') }}>
-        <label>Responsable
-          <input value={name} maxLength={80} placeholder="Nom de la personne" disabled={saving}
-            onChange={event => setName(event.target.value)} />
-        </label>
-        <button className="button button-secondary" disabled={saving || name.trim() === (workspace.assignee ?? '')}>
-          {name.trim() ? 'Enregistrer' : 'Retirer l’attribution'}
-        </button>
-      </form>
-      <form className="note-form" onSubmit={event => { event.preventDefault(); void save('notes') }}>
-        <label>Ton nom
-          <input value={author} maxLength={80} required disabled={saving}
-            onChange={event => { setAuthor(event.target.value); noteId.current = null }} />
-        </label>
-        <label>Note d’incident
-          <textarea value={note} rows={3} maxLength={1000} placeholder="Vérification effectuée ou point à reprendre…" required disabled={saving}
-            onChange={event => { setNote(event.target.value); noteId.current = null }} />
-        </label>
-        <button className="button button-secondary" disabled={saving || !author.trim() || !note.trim()}>Ajouter la note</button>
-      </form>
-      {feedback && <p role="status">{feedback}</p>}
-      {workspace.notes.length > 0 && <ul className="team-notes">
-        {workspace.notes.map(entry => <li key={entry.id}><div><strong>{entry.author}</strong>
-          <time dateTime={entry.created_at}>{date.format(new Date(entry.created_at))}</time></div>
-          <p>{entry.body}</p></li>)}
-      </ul>}
-    </>}
+    {workspace && <div className="team-grid">
+      <div className="team-forms">
+        <form className="assignment-form" onSubmit={event => { event.preventDefault(); void save('assignment') }}>
+          <label>Responsable
+            <input value={name} maxLength={80} placeholder="Nom de la personne" disabled={saving}
+              onChange={event => setName(event.target.value)} />
+          </label>
+          <button className="button button-secondary" disabled={saving || name.trim() === (workspace.assignee ?? '')}>
+            {name.trim() ? 'Enregistrer' : 'Retirer'}
+          </button>
+        </form>
+        <form className="note-form" onSubmit={event => { event.preventDefault(); void save('notes') }}>
+          <label>Nouvelle note
+            <textarea value={note} rows={3} maxLength={1000} placeholder="Vérification effectuée ou point à reprendre…" required disabled={saving}
+              onChange={event => { setNote(event.target.value); noteId.current = null }} />
+          </label>
+          <div className="note-form-row">
+            <label className="sr-only" htmlFor="note-author">Ton nom</label>
+            <input id="note-author" value={author} maxLength={80} required disabled={saving} placeholder="Ton nom"
+              onChange={event => { setAuthor(event.target.value); noteId.current = null }} />
+            <button className="button button-primary" disabled={saving || !author.trim() || !note.trim()}>Ajouter</button>
+          </div>
+        </form>
+        {feedback && <p role="status" className="team-feedback">{feedback}</p>}
+      </div>
+      <div className="team-feed">
+        {workspace.notes.length > 0 ? <ul className="team-notes">
+          {workspace.notes.map(entry => <li key={entry.id}>
+            <span className="team-avatar" aria-hidden="true">{entry.author.trim().slice(0, 1).toUpperCase()}</span>
+            <div>
+              <div className="team-note-head"><strong>{entry.author}</strong>
+                <time dateTime={entry.created_at}>{date.format(new Date(entry.created_at))}</time></div>
+              <p>{entry.body}</p>
+            </div>
+          </li>)}
+        </ul> : <p className="team-empty">Aucune note pour l’instant. Consigne ici les vérifications et les décisions de l’équipe.</p>}
+      </div>
+    </div>}
   </section>
 }
 

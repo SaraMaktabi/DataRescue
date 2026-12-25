@@ -3,7 +3,8 @@ import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
 import MemoryForecast from './MemoryForecast'
 import {
-  airflowPost, amount, executionsHref, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames, taskNames,
+  airflowPost, amount, date, executionsHref, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames,
+  sourceNames, taskNames,
   type Execution, type RunKind,
 } from './airflow'
 import './closing-studio.css'
@@ -253,12 +254,24 @@ function LaunchPanel({ rows, initialScenario, initialMode }: {
     </div>
     {recent.length > 0 && <section className="panel studio-recent">
       <h2>Reprendre le suivi</h2>
-      <ul>{recent.map(row => <li key={row.run_id}>
-        <a href={operationHref(operationKind(row.source)!, row.run_id)}>
-          <span>{row.validation_scenario ? scenarioNames[row.validation_scenario] : titles[operationKind(row.source)!]}</span>
-          <code>{row.run_id}</code><span aria-hidden="true">→</span>
-        </a>
-      </li>)}</ul>
+      <ul>{recent.map(row => {
+        const runRows = rows.filter(item => item.run_id === row.run_id)
+        const state = runRows.some(item => item.result?.status === 'failed') ? 'failed'
+          : runRows.some(item => item.result?.status === 'success') ? 'success' : 'waiting'
+        const at = runRows.map(item => item.result?.ended_at ?? item.result?.collected_at).filter(Boolean).sort().at(-1)
+        return <li key={row.run_id}>
+          <a href={operationHref(operationKind(row.source)!, row.run_id)} data-state={state}>
+            <span className="studio-recent-kind" data-kind={operationKind(row.source)}>{sourceNames[row.source]}</span>
+            <span className="studio-recent-title">
+              <strong>{row.validation_scenario ? scenarioNames[row.validation_scenario] : titles[operationKind(row.source)!]}</strong>
+              <code title={row.run_id}>{row.run_id}</code>
+            </span>
+            <span className="studio-recent-state">{state === 'failed' ? 'Échec' : state === 'success' ? 'Réussie' : 'En cours'}</span>
+            {at && <time dateTime={at}>{date.format(new Date(at))}</time>}
+            <span aria-hidden="true" className="studio-recent-go">→</span>
+          </a>
+        </li>
+      })}</ul>
     </section>}
   </>
 }

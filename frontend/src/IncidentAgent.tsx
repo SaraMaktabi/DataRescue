@@ -117,10 +117,15 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
         disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec les agents'}</button>}
     </header>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    {!unknownIncident && <div className="agent-evidence" role="status">
-      {duplicate ? <p>{duplicate.duplicate_ids} identifiants répétés · {duplicate.conflicting_ids} conflictuels</p> : <>
-        <p><strong>Colonne manquante :</strong> <code>{origin.diagnosis?.id === 'R1' ? origin.diagnosis.missing_columns.join(', ') : '—'}</code></p>
-        <p><strong>Colonne candidate :</strong> <code>{deterministicCandidates.join(', ') || 'Aucune'}</code></p>
+    {!unknownIncident && <div className="agent-facts" role="status">
+      {duplicate ? <>
+        <div><strong>{number.format(duplicate.duplicate_ids)}</strong><span>identifiant{duplicate.duplicate_ids > 1 ? 's' : ''} répété{duplicate.duplicate_ids > 1 ? 's' : ''}</span></div>
+        <div data-tone={duplicate.conflicting_ids ? 'alert' : 'ok'}><strong>{number.format(duplicate.conflicting_ids)}</strong>
+          <span>{duplicate.conflicting_ids ? 'avec des données différentes' : 'conflit · simples copies'}</span></div>
+      </> : <>
+        <div data-tone="alert"><span>Colonne manquante</span><code>{origin.diagnosis?.id === 'R1' ? origin.diagnosis.missing_columns.join(', ') : '—'}</code></div>
+        <span className="agent-facts-arrow" aria-hidden="true">→</span>
+        <div data-tone="ok"><span>Colonne candidate</span><code>{deterministicCandidates.join(', ') || 'Aucune'}</code></div>
       </>}
     </div>}
     {unknownIncident && agentResult && <div className="agent-evidence" role="status">
@@ -156,11 +161,16 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
         deduplicate={!!duplicate}
         onLaunched={runId => { setSandboxId(runId); onRefresh() }} />}
     {evidence && sandbox && <div className="agent-result">
-      <p><strong>Correctif validé.</strong> {number.format(evidence.validated_rows)} lignes sur {number.format(evidence.input_rows)}
-        {' · '}{evidence.repair_kind === 'deduplicate' ? `${evidence.removed_rows} copie(s) retirée(s)`
-          : <><code>{evidence.source_column}</code> → <code>{evidence.target_column}</code></>}</p>
-      {recovery?.status === 'completed' && <p>R7 a autorisé la clôture. Les rapports Gold sont disponibles.</p>}
-      {recovery?.status === 'refused' && <p>R7 a détecté un écart. La reprise exige une revue humaine.</p>}
+      <ol className="agent-checks">
+        <li data-tone="ok"><span aria-hidden="true">✓</span><div><strong>Correctif validé en bac à sable</strong>
+          <p>{number.format(evidence.validated_rows)} lignes sur {number.format(evidence.input_rows)}
+            {' · '}{evidence.repair_kind === 'deduplicate' ? `${evidence.removed_rows} copie(s) retirée(s)`
+              : <><code>{evidence.source_column}</code> → <code>{evidence.target_column}</code></>}</p></div></li>
+        {recovery?.status === 'completed' && <li data-tone="ok"><span aria-hidden="true">✓</span><div><strong>Totaux équilibrés (R7)</strong>
+          <p>La clôture est autorisée, les rapports Gold sont disponibles.</p></div></li>}
+        {recovery?.status === 'refused' && <li data-tone="alert"><span aria-hidden="true">✕</span><div><strong>Écart de totaux détecté (R7)</strong>
+          <p>La reprise est bloquée et exige une revue humaine.</p></div></li>}
+      </ol>
       {waitingRecovery && <p role="status">{recovery ? recoveryLabels[recovery.status] : 'Reprise envoyée à Airflow'}…</p>}
       <RecoveryApproval row={sandbox} onRefresh={onRefresh} onSubmitted={setSubmitted} />
     </div>}

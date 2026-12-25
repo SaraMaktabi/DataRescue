@@ -4,6 +4,10 @@ import { inboxItems, incidentTitle, isTestIncident, loadActiveSandboxes, type Ac
 import './incident-inbox.css'
 
 const filters = { todo: 'À traiter', active: 'En cours', done: 'Résolus' }
+const ruleHints: Record<string, string> = {
+  R1: 'Règle R1 · schéma', DUP: 'Règle doublons', MEM: 'Règle mémoire', R7: 'Règle R7 · réconciliation, escalade obligatoire',
+  UNKNOWN: 'Aucune règle applicable · agent LLM',
+}
 
 export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; onRefresh: () => void }) {
   const [filter, setFilter] = useState<InboxFilter>('todo')
@@ -53,10 +57,13 @@ export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; 
     </div>
     {liveError && <p className="notice">Le suivi en direct du bac à sable est indisponible. Les incidents enregistrés restent accessibles.</p>}
     {visible.length ? <ul className="inbox-items">{visible.map(({ row, status, action, href, at, filter: group }) =>
-      <li key={executionKey(row)}>
+      <li key={executionKey(row)} data-rule={row.diagnosis?.id ?? 'UNKNOWN'}>
+        <span className="inbox-rule" title={ruleHints[row.diagnosis?.id ?? 'UNKNOWN'] ?? 'Incident'}>
+          {row.diagnosis?.id === 'UNKNOWN' || !row.diagnosis ? '?' : row.diagnosis.id}
+        </span>
         <div className="inbox-identity">
           <a className="text-link" href={incidentHref(row)}>{incidentTitle(row)}</a>
-          <small>{isTestIncident(row) ? 'Scénario de test' : sourceNames[row.source]}
+          <small>{isTestIncident(row) ? <span className="inbox-test">Test</span> : sourceNames[row.source]}
             {at && <> · <time dateTime={at}>{date.format(new Date(at))}</time></>}</small>
           {row.assignee && <span className="incident-owner" title="Responsable">{row.assignee}</span>}
         </div>
