@@ -116,6 +116,9 @@ def test_admin_changes_apply_immediately_and_are_audited(connect):
     assert boss.post("/api/admin/users", json={**new, "password": "court"}).status_code == 422
     assert boss.post("/api/admin/users", json=new).status_code == 201
     assert boss.post("/api/admin/users", json={**new, "username": "autre"}).status_code == 409
-    assert "password" not in boss.get("/api/admin/users").json()["users"][0]
+    page = boss.get("/api/admin/users").json()
+    assert "password" not in page["users"][0]
+    assert {user["username"] for user in page["users"] if user["connected"]} == {"admin"}
+    assert page["activity"][0]["action"] == "Compte créé : Lina (operator)"
     details = [event["detail"] for event in boss.get("/api/audit").json()["events"]]
     assert "Compte désactivé : Operator · par Admin" in details

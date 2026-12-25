@@ -2,7 +2,9 @@
 
 import json
 import os
+import time
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from urllib.request import urlopen
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,8 +14,10 @@ from src.agents.config import AGENT_MODEL, OLLAMA_HOST
 from src.api import auth
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request
 from src.api.auth import Admin, DisplayName, Password, Role, Username
+from src.api.governance import LAUNCH_TITLES
 
 MODEL = auth.ROOT / "data" / "prediction" / "xgb_detection" / "airflow_xgb.json"
+ACTIVITY_DAYS = 14
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.allow("admin"))])
 
 
@@ -33,8 +37,27 @@ class UserChange(BaseModel):
 @router.get("/users")
 def users() -> dict:
     with closing(auth.open_accounts()) as database:
-        rows = database.execute("SELECT username, name, role, active, created_at FROM users ORDER BY name")
-        return {"users": [{**dict(row), "active": bool(row["active"])} for row in rows]}
+        rows = database.execute("""
+            SELECT username, name, role, active, created_at,
+                EXISTS (SELECT 1 FROM sessions WHERE username = users.username AND expires_at > ?) AS connected,
+                (SELECT COUNT(*) FROM launches WHERE username = users.username) AS launches
+            FROM users ORDER BY name
+        """, (time.time(),)).fetchall()
+        # Un jour de marge : l'écran découpe les jours à l'heure locale.
+        since = (datetime.now(UTC) - timedelta(days=ACTIVITY_DAYS + 1)).isoformat()
+        changes = database.execute(
+            "SELECT author, action, created_at FROM account_events WHERE created_at >= ?", (since,)).fetchall()
+        runs = database.execute("SELECT name, kind, created_at FROM launches WHERE created_at >= ?", (since,)).fetchall()
+    activity = [
+        {"at": row["created_at"], "author": row["author"], "action": row["action"], "kind": "account"} for row in changes
+    ] + [
+        {"at": row["created_at"], "author": row["name"], "action": LAUNCH_TITLES.get(row["kind"], "Exécution lancée"),
+         "kind": "launch"} for row in runs
+    ]
+    return {
+        "users": [{**dict(row), "active": bool(row["active"]), "connected": bool(row["connected"])} for row in rows],
+        "activity": sorted(activity, key=lambda event: event["at"], reverse=True),
+    }
 
 
 @router.post("/users", status_code=201)

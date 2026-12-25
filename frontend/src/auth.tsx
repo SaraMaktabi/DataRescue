@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, type FormEvent } from 'react'
+import { createContext, useContext, useState, type FormEvent, type KeyboardEvent } from 'react'
 import Brand from './Brand'
+import PipelineFlow from './PipelineFlow'
 import { ThemeToggle } from './theme'
 import './auth.css'
 
@@ -55,6 +56,8 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [capsLock, setCapsLock] = useState(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -69,24 +72,42 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
     }
   }
 
-  return <div className="app login-page">
+  function checkCapsLock(event: KeyboardEvent<HTMLInputElement>) {
+    setCapsLock(event.getModifierState('CapsLock'))
+  }
+
+  return <div className="landing login-page">
+    <header className="login-header">
+      <a className="landing-brand" href="#accueil" aria-label="ReFlow, retour à l’accueil"><Brand size={28} /></a>
+      <ThemeToggle />
+    </header>
     <main className="login-main">
-      <form className="panel login-card" onSubmit={submit}>
-        <a href="#accueil" aria-label="ReFlow, retour à l’accueil"><Brand size={30} /></a>
-        <div><h1>Connexion</h1><p>Accède au suivi des clôtures avec ton compte.</p></div>
+      <p className="login-pitch">Chaque flux mène<br /><span>à une décision.</span></p>
+      <PipelineFlow />
+      <form className="login-card" onSubmit={submit} aria-busy={pending} data-error={error ? true : undefined}>
+        <div><h1>Connexion</h1><p>Accède au suivi des clôtures bancaires.</p></div>
         <label>Identifiant
-          <input value={username} autoComplete="username" autoCapitalize="none" autoFocus required maxLength={40}
+          <input value={username} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus required maxLength={40}
             disabled={pending} onChange={event => setUsername(event.target.value)} />
         </label>
-        <label>Mot de passe
-          <input type="password" value={password} autoComplete="current-password" required maxLength={200}
-            disabled={pending} onChange={event => setPassword(event.target.value)} />
-        </label>
-        {error && <p className="notice notice-error" role="alert">{error}</p>}
-        <button className="button button-primary" disabled={pending}>{pending ? 'Connexion…' : 'Se connecter'}</button>
-        <small>Les comptes sont créés par l’admin.</small>
+        <div className="login-field">
+          <label htmlFor="login-password">Mot de passe</label>
+          <div className="login-password">
+            <input id="login-password" type={visible ? 'text' : 'password'} value={password} autoComplete="current-password"
+              required maxLength={200} disabled={pending} aria-describedby={capsLock ? 'login-caps' : undefined}
+              onChange={event => setPassword(event.target.value)} onKeyDown={checkCapsLock} onKeyUp={checkCapsLock}
+              onBlur={() => setCapsLock(false)} />
+            <button type="button" aria-pressed={visible} aria-label="Afficher le mot de passe"
+              onClick={() => setVisible(value => !value)}>{visible ? 'Masquer' : 'Afficher'}</button>
+          </div>
+          {capsLock && <small id="login-caps" role="status">Verrouillage des majuscules activé.</small>}
+        </div>
+        {error && <p className="login-error" role="alert">{error}</p>}
+        <button className="landing-action" disabled={pending}>
+          {pending ? 'Connexion…' : <>Se connecter <span aria-hidden="true">→</span></>}
+        </button>
+        <small>Pas de compte ? Demande à ton admin.</small>
       </form>
-      <ThemeToggle className="login-theme" />
     </main>
   </div>
 }

@@ -185,7 +185,7 @@ function ClosingCta() {
     </div>
     <div className="landing-actions">
       <a className="landing-action" href="#atelier-cloture">Lancer une clôture <span aria-hidden="true">→</span></a>
-      <a className="landing-action landing-action-secondary" href="#supervision">Tableau de bord <span aria-hidden="true">↗</span></a>
+      <a className="landing-action landing-action-secondary" href="#connexion">Se connecter <span aria-hidden="true">→</span></a>
     </div>
   </section>
 }

@@ -9,6 +9,8 @@ const paths: Record<string, ReactNode> = {
   '#admin': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" /><path d="M16 4.8a3.5 3.5 0 010 6.4M18.5 14.6c1.9.9 3 2.8 3 5.4" /></>,
   '#airflow': <><circle cx="12" cy="12" r="2.2" /><path d="M12 9.8C12 6 13.5 3 16 3c2 0 3 1.6 3 3 0 3-4 4.5-7 5.8M14.2 12C18 12 21 13.5 21 16c0 2-1.6 3-3 3-3 0-4.5-4-5.8-7M12 14.2C12 18 10.5 21 8 21c-2 0-3-1.6-3-3 0-3 4-4.5 7-5.8M9.8 12C6 12 3 10.5 3 8c0-2 1.6-3 3-3 3 0 4.5 4 5.8 7" /></>,
   '#pipeline-cloture': <><circle cx="5" cy="6" r="2" /><circle cx="19" cy="6" r="2" /><circle cx="12" cy="18" r="2" /><path d="M7 6h10M6.2 7.7l4.6 8.6M17.8 7.7l-4.6 8.6" /></>,
+  accueil: <><path d="M4 11l8-7 8 7v8a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 19z" /><path d="M9.5 20.5V14h5v6.5" /></>,
+  quitter: <><path d="M10 4H6a2 2 0 00-2 2v12a2 2 0 002 2h4" /><path d="M15 8l4 4-4 4M19 12H9.5" /></>,
 }
 
 export function NavIcon({ page }: { page: string }) {

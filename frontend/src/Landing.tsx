@@ -6,6 +6,7 @@ import AlertTransition from './AlertTransition'
 import LandingSections, { LandingFooter } from './LandingSections'
 import { ThemeToggle } from './theme'
 import { isCompletedRecovery, loadExecutions, number, type Execution } from './airflow'
+import { apiJson, type User } from './auth'
 import './landing.css'
 
 const capabilities = ['Ingestion Bronze', 'Contrôles qualité Silver', 'Score de risque', 'Diagnostic par règles',
@@ -39,10 +40,9 @@ function LayerWindow() {
   </section>
 }
 
-function useCountUp(target: number | null) {
+function useCountUp(target: number) {
   const [value, setValue] = useState(0)
   useEffect(() => {
-    if (target === null) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setValue(target); return }
     let frame = 0
     const start = performance.now()
@@ -57,49 +57,54 @@ function useCountUp(target: number | null) {
   return value
 }
 
-function Stat({ value, label }: { value: number | null; label: string }) {
+function Stat({ value, label }: { value: number; label: string }) {
   const shown = useCountUp(value)
-  return <div className="live-stat"><strong>{value === null ? '—' : number.format(shown)}</strong><span>{label}</span></div>
+  return <div className="live-stat"><strong>{number.format(shown)}</strong><span>{label}</span></div>
 }
 
-function LiveStats({ rows, status }: { rows: Execution[]; status: ApiStatus }) {
-  const ready = status === 'online'
+function LiveStats({ rows }: { rows: Execution[] }) {
   const silver = rows.filter(row => row.source === 'pipeline' && row.task_id === 'silver_clean' && row.result)
   return <section className="live-stats" aria-label="Activité enregistrée">
-    <p className="live-stats-label"><span className="landing-live" data-status={status} aria-hidden="true" />
-      {status === 'online' ? 'Données Airflow enregistrées' : status === 'loading' ? 'Chargement des données…' : 'Données indisponibles'}</p>
-    <Stat value={ready ? rows.length : null} label="exécutions suivies" />
-    <Stat value={ready ? silver.length : null} label="contrôles Silver" />
-    <Stat value={ready ? rows.filter(row => row.diagnosis).length : null} label="incidents diagnostiqués" />
-    <Stat value={ready ? rows.filter(isCompletedRecovery).length : null} label="reprises terminées" />
+    <p className="live-stats-label"><span className="landing-live" data-status="online" aria-hidden="true" />
+      Données Airflow enregistrées</p>
+    <Stat value={rows.length} label="exécutions suivies" />
+    <Stat value={silver.length} label="contrôles Silver" />
+    <Stat value={rows.filter(row => row.diagnosis).length} label="incidents diagnostiqués" />
+    <Stat value={rows.filter(isCompletedRecovery).length} label="reprises terminées" />
   </section>
 }
 
 export type ApiStatus = 'loading' | 'online' | 'offline'
 
+/** Page publique : identique pour tous. Seuls les chiffres Airflow demandent une session. */
 export default function Landing() {
-  const [rows, setRows] = useState<Execution[]>([])
+  const [rows, setRows] = useState<Execution[] | null>(null)
   const [status, setStatus] = useState<ApiStatus>('loading')
   useEffect(() => {
     const request = new AbortController()
-    loadExecutions(request.signal)
-      .then(executions => { setRows(executions); setStatus('online') })
-      .catch(() => { if (!request.signal.aborted) setStatus('offline') })
+    async function load() {
+      try {
+        const { user } = await apiJson<{ user: User | null }>('/api/auth/me')
+        if (request.signal.aborted) return
+        setStatus('online')
+        if (!user) return
+      } catch {
+        if (!request.signal.aborted) setStatus('offline')
+        return
+      }
+      const executions = await loadExecutions(request.signal).catch(() => null)
+      if (!request.signal.aborted) setRows(executions)
+    }
+    void load()
     return () => request.abort()
   }, [])
 
   return <div className="landing">
     <header className="landing-header">
       <a className="landing-brand" href="#accueil" aria-label={`${brandName}, accueil`}><Brand size={28} /></a>
-      <nav className="landing-links" aria-label="Navigation principale">
-        <a className="landing-nav" href="#pipeline">Pipeline</a>
-        <a className="landing-nav" href="#alertes">Alertes</a>
-        <a className="landing-nav" href="#reprise">Reprise</a>
-        <a className="landing-nav" href="#agents">Agents IA</a>
-      </nav>
       <div className="landing-header-actions">
         <ThemeToggle />
-        <a className="landing-action" href="#supervision">Tableau de bord <span aria-hidden="true">↗</span></a>
+        <a className="landing-action" href="#connexion">Se connecter <span aria-hidden="true">→</span></a>
       </div>
     </header>
     <main className="landing-main">
@@ -110,7 +115,7 @@ export default function Landing() {
           <h1 id="landing-title">Suivez vos pipelines.<br /><span>Anticipez les pannes.</span></h1>
           <p className="landing-summary">Explorez les alertes de la clôture bancaire, comprenez les facteurs de risque et comparez les prédictions aux résultats Airflow.</p>
           <div className="landing-actions">
-            <a className="landing-action" href="#supervision">Accéder au tableau de bord <span aria-hidden="true">→</span></a>
+            <a className="landing-action" href="#connexion">Se connecter <span aria-hidden="true">→</span></a>
             <a className="landing-action landing-action-ghost" href="#pipeline">Explorer le pipeline <span aria-hidden="true">↓</span></a>
           </div>
         </div>
@@ -120,7 +125,7 @@ export default function Landing() {
           <li key={index} aria-hidden={index >= capabilities.length}>{item}</li>)}</ul>
       </div>
       <LayerWindow />
-      <LiveStats rows={rows} status={status} />
+      {rows && <LiveStats rows={rows} />}
       <AlertTransition />
       <LandingSections />
     </main>

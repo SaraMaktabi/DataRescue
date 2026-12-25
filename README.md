@@ -29,8 +29,8 @@ demande chaque mot de passe, ou en génère un si tu laisses vide :
 
 Le serveur vérifie chaque droit. **Double contrôle** : la personne qui a lancé le
 test d’un correctif ne peut pas approuver sa reprise. Les comptes sont dans
-`data/reflow_accounts.sqlite`, avec des mots de passe hachés. La page **Admin**
-permet d’ajouter une personne ou de remplacer un mot de passe.
+`data/reflow_accounts.sqlite`, avec des mots de passe hachés. La page
+**Gestion des comptes** permet d’ajouter une personne ou de remplacer un mot de passe.
 
 Ouvre [Prevyn](http://127.0.0.1:8000/#supervision). La vue d’ensemble utilise
 les prévisions et résultats enregistrés par Airflow. La page **Exécutions

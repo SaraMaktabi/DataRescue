@@ -20,6 +20,8 @@ import './overview.css'
 import './filters.css'
 import './theme-dark.css'
 import './dashboard-polish.css'
+import './sidebar.css'
+import './select.css'
 
 const pages = {
   '#supervision': { title: 'Vue d’ensemble', subtitle: 'Suis les clôtures bancaires, les alertes et les reprises.' },
@@ -27,12 +29,13 @@ const pages = {
   '#reception': { title: 'Boîte de réception', subtitle: 'Vérifie les incidents en attente et retrouve leur prochaine action.' },
   '#incidents': { title: 'Dossiers d’incident', subtitle: 'Retrouve le diagnostic, le correctif et les échanges d’équipe.' },
   '#journal': { title: 'Journal d’audit', subtitle: 'Chaque décision du système, avec sa source et sa trace.' },
-  '#admin': { title: 'Administration', subtitle: 'Gère les comptes et vérifie l’état des services.' },
+  '#admin': { title: 'Gestion des comptes', subtitle: 'Ajoute des personnes, choisis leur rôle et contrôle leur accès.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
 type Page = keyof typeof pages
 const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents', '#journal'] as const
+const adminPages = ['#supervision', '#admin', ...primaryPages.slice(1)] as const
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
@@ -85,7 +88,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
     <aside className="dashboard-sidebar">
       <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
-        {[...primaryPages, ...(administer ? ['#admin'] as const : [])].map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
+        {(administer ? adminPages : primaryPages).map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
           <NavIcon page={href} /><span>{pages[href].title}</span>
           {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
         </a>)}
@@ -98,10 +101,11 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
       </nav>
       <div className="sidebar-user">
         <span className="team-avatar" aria-hidden="true">{user.name.slice(0, 1).toUpperCase()}</span>
-        <div><strong title={user.name}>{user.name}</strong><small>{roleLabels[user.role]} <button type="button" onClick={onLogout}>Quitter</button></small></div>
+        <div><strong title={user.name}>{user.name}</strong><small>{roleLabels[user.role]}</small></div>
+        <button type="button" onClick={onLogout} aria-label="Se déconnecter" title="Se déconnecter"><NavIcon page="quitter" /></button>
       </div>
       <div className="sidebar-footer">
-        <a className="sidebar-home" href="#accueil">Retour à l’accueil <span aria-hidden="true">↗</span></a>
+        <a className="sidebar-home" href="#accueil"><NavIcon page="accueil" /><span>Accueil</span></a>
         <ThemeToggle className="sidebar-theme" />
       </div>
     </aside>
@@ -109,7 +113,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
       <div className="dashboard-content" key={page}>
         {page !== '#atelier-cloture' && <header className="page-header">
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
-          <div className="refresh-control">
+          {page !== '#admin' && <div className="refresh-control">
             <div className="header-actions">
               {page === '#supervision' && operate && <a className="button button-primary" href="#atelier-cloture">Nouvelle clôture <span aria-hidden="true">→</span></a>}
               <button className="button button-secondary" onClick={refresh} disabled={loading}>
@@ -117,9 +121,9 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
               </button>
             </div>
             {updated && <time dateTime={updated.toISOString()} title="Heure du Maroc">Mis à jour le {date.format(updated)}</time>}
-          </div>
+          </div>}
         </header>}
-        {error && <p className="notice notice-error" role="alert">{error}</p>}
+        {error && page !== '#admin' && <p className="notice notice-error" role="alert">{error}</p>}
         {loading && !updated && page !== '#atelier-cloture' && page !== '#admin' && <div className="page-skeleton" role="status" aria-label="Chargement des résultats Airflow">
           <span /><span /><span /><span /><span className="page-skeleton-wide" /><span className="page-skeleton-wide" />
         </div>}
@@ -174,11 +178,17 @@ function App() {
     else window.alert('Déconnexion impossible. Réessaie dans un instant.')
   }
 
+  const signIn = route.split('?')[0] === '#connexion'
+  useEffect(() => {
+    if (signIn && user) window.location.replace('#supervision')
+  }, [signIn, user])
+
   const page = pageFor(route)
-  if (!page) return <Landing />
+  if (!page && !signIn) return <Landing />
   if (error) return <p className="notice notice-error" role="alert">{error}</p>
   if (user === undefined) return null
   if (!user) return <Login onLogin={setUser} />
+  if (!page) return null
   return <UserProvider value={user}><Dashboard page={page} route={route} onLogout={() => void logout()} /></UserProvider>
 }
 
