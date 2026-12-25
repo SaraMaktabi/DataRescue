@@ -14,6 +14,24 @@ npm.cmd --prefix frontend run build
 .\.venv\Scripts\python.exe -m uvicorn src.api.dashboard:app --host 127.0.0.1 --port 8000
 ```
 
+Crée ensuite les trois comptes de démonstration (une seule fois). Le script
+demande chaque mot de passe, ou en génère un si tu laisses vide :
+
+```powershell
+.\.venv\Scripts\python.exe -m src.api.create_accounts
+```
+
+| Rôle | Droits |
+| --- | --- |
+| Opérateur | consulter, lancer une clôture, analyser, tester un correctif, écrire une note |
+| Responsable | les droits de l’opérateur, approuver une reprise, clore ou rouvrir un incident |
+| Admin | consulter, gérer les comptes, vérifier Airflow, Ollama et le modèle ML |
+
+Le serveur vérifie chaque droit. **Double contrôle** : la personne qui a lancé le
+test d’un correctif ne peut pas approuver sa reprise. Les comptes sont dans
+`data/reflow_accounts.sqlite`, avec des mots de passe hachés. La page **Admin**
+permet d’ajouter une personne ou de remplacer un mot de passe.
+
 Ouvre [Prevyn](http://127.0.0.1:8000/#supervision). La vue d’ensemble utilise
 les prévisions et résultats enregistrés par Airflow. La page **Exécutions
 Airflow** permet de chercher un run, de consulter son diagnostic et
@@ -31,6 +49,10 @@ correctif et de la reprise. Le suivi d’équipe enregistre un responsable et
 des notes dans la base SQLite locale. Les détails techniques donnent accès
 aux preuves, à la chronologie et à l’export JSON du dossier.
 
+La **Décision finale** clôt un incident comme résolu ou rejeté, avec un nom et un
+motif. Un incident clos peut être rouvert ; un nouvel échec de la même tâche le
+rouvre automatiquement. Chaque décision reste dans le journal d’audit.
+
 L’**Agent de passation** sélectionne les faits enregistrés pour préparer un
 résumé que tu peux copier. La prochaine action vient des contrôles du dossier.
 L’agent utilise Ollama avec `qwen2.5:1.5b` par défaut. Lance
@@ -38,7 +60,7 @@ L’agent utilise Ollama avec `qwen2.5:1.5b` par défaut. Lance
 `PREVYN_HANDOFF_MODEL` dans l’environnement de FastAPI.
 
 La **Boîte de réception** regroupe les incidents **À traiter**, **En cours** et
-**Résolus**. Chaque ligne ouvre le dossier associé et propose l’action qui
+**Clos**. Chaque ligne ouvre le dossier associé et propose l’action qui
 correspond à son état.
 
 Pour tester R1 sur des données reçues, importe
@@ -106,10 +128,13 @@ Après un `git clone`, régénérez-les avec les scripts Bronze/Silver.
   crédits, le flux net et le nombre de transactions.
 - `daily_merchant_summary` agrège par marchand et par jour le volume et les
   montants des transactions.
-- `reconciliation_check` compare les débits et les crédits par jour et
-  renseigne `difference` et `is_reconciled`. La tâche Gold enregistre les
-  écarts. Leur utilisation pour l'escalade et le blocage d'une reprise relève
-  de la règle R7 du cahier des charges.
+- `reconciliation_check` vérifie chaque jour que toutes les transactions du
+  fichier source se retrouvent dans Gold ou dans les rejets tracés, avec le
+  même montant. Pour les fichiers en partie double (imports et scénarios de
+  réconciliation), les débits doivent aussi être égaux aux crédits.
+- `silver/rejected_transactions` conserve les lignes invalides avec leurs
+  valeurs d'origine et le motif du rejet.
+- Les rapports sont exportés seulement après l'accord de la règle R7.
 
 Le DAG exporte les tables Gold dans `data/reports/` et sauvegarde le graphe
 de lignage NetworkX dans `data/delta/lineage/graph.json`. Pour la validation

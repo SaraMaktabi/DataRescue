@@ -6,6 +6,7 @@ from itertools import islice
 from pathlib import Path
 
 from src.pipeline.paths import data_delta, data_raw, data_reports
+from src.rules.source import check_source
 
 RECONCILIATION_CASES = ("gold_balanced", "gold_mismatch")
 MEMORY_CASES = ("memory_pressure", "memory_safe")
@@ -22,6 +23,9 @@ RECONCILIATION_ROWS = (
     (3, 101, 201, "-25.00", "2026-11-30 10:00:00", 301, 5411, "Boston", "MA"),
     (4, 102, 202, "25.00", "2026-11-30 10:00:00", 301, 5411, "Boston", "MA"),
 )
+# Fichiers d'écritures en partie double : débits et crédits doivent s'équilibrer chaque jour.
+# Les paiements par carte de la source habituelle n'ont pas cette propriété.
+DOUBLE_ENTRY_CASES = (*RECONCILIATION_CASES, *MEMORY_CASES, IMPORTED_SCENARIO)
 VALIDATION_ROWS = 1000
 VALIDATION_DIR = Path(__file__).resolve().parents[2] / "data" / "scenarios" / "airflow_validation"
 RECOVERY_SCENARIO = "schema_recovery"
@@ -53,6 +57,10 @@ def transaction_table(context: dict, layer: str) -> Path:
     return pipeline_delta(context, layer, "transactions")
 
 
+def rejected_table(context: dict) -> Path:
+    return pipeline_delta(context, "silver", "rejected_transactions")
+
+
 def pipeline_delta(context: dict, *parts: str) -> Path:
     directory = validation_root(context)
     return directory / "delta" / Path(*parts) if directory else data_delta(*parts)
@@ -79,7 +87,9 @@ def prepare_source(context: dict) -> Path:
                 writer.writerow(RECONCILIATION_COLUMNS)
                 writer.writerows(rows)
             else:
-                with data_raw("transactions.csv").open(encoding="utf-8-sig", newline="") as original:
+                source = data_raw("transactions.csv")
+                check_source(source)
+                with source.open(encoding="utf-8-sig", newline="") as original:
                     reader = csv.reader(original)
                     columns = next(reader, [])
                     if "amount" not in columns or "amount_renamed" in columns:

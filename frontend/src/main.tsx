@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Landing from './Landing'
 import AirflowExecutions from './AirflowExecutions'
+import AdminPage from './AdminPage'
+import { Login, UserProvider, apiFetch, apiJson, onSessionExpired, roleLabels, useRights, useUser, type User } from './auth'
 import AuditJournal from './AuditJournal'
 import ClosingStudio from './ClosingStudio'
 import IncidentDossiers from './IncidentDossiers'
@@ -25,6 +27,7 @@ const pages = {
   '#reception': { title: 'Boîte de réception', subtitle: 'Vérifie les incidents en attente et retrouve leur prochaine action.' },
   '#incidents': { title: 'Dossiers d’incident', subtitle: 'Retrouve le diagnostic, le correctif et les échanges d’équipe.' },
   '#journal': { title: 'Journal d’audit', subtitle: 'Chaque décision du système, avec sa source et sa trace.' },
+  '#admin': { title: 'Administration', subtitle: 'Gère les comptes et vérifie l’état des services.' },
   '#airflow': { title: 'Exécutions Airflow', subtitle: 'Consultez les résultats des tâches et approuvez les reprises validées.' },
   '#pipeline-cloture': { title: 'Pipeline de clôture', subtitle: 'De l’ingestion des transactions aux rapports Gold.' },
 }
@@ -33,7 +36,9 @@ const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incide
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
-function Dashboard({ page, route }: { page: Page; route: string }) {
+function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLogout: () => void }) {
+  const user = useUser()
+  const { operate, administer } = useRights()
   const [rows, setRows] = useState<Execution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -80,7 +85,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
     <aside className="dashboard-sidebar">
       <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
-        {primaryPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
+        {[...primaryPages, ...(administer ? ['#admin'] as const : [])].map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
           <NavIcon page={href} /><span>{pages[href].title}</span>
           {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
         </a>)}
@@ -91,6 +96,10 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
           </a>)}
         </details>
       </nav>
+      <div className="sidebar-user">
+        <span className="team-avatar" aria-hidden="true">{user.name.slice(0, 1).toUpperCase()}</span>
+        <div><strong title={user.name}>{user.name}</strong><small>{roleLabels[user.role]} <button type="button" onClick={onLogout}>Quitter</button></small></div>
+      </div>
       <div className="sidebar-footer">
         <a className="sidebar-home" href="#accueil">Retour à l’accueil <span aria-hidden="true">↗</span></a>
         <ThemeToggle className="sidebar-theme" />
@@ -102,7 +111,7 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
           <div className="refresh-control">
             <div className="header-actions">
-              {page === '#supervision' && <a className="button button-primary" href="#atelier-cloture">Nouvelle clôture <span aria-hidden="true">→</span></a>}
+              {page === '#supervision' && operate && <a className="button button-primary" href="#atelier-cloture">Nouvelle clôture <span aria-hidden="true">→</span></a>}
               <button className="button button-secondary" onClick={refresh} disabled={loading}>
                 <span aria-hidden="true">↻</span> {loading ? 'Actualisation…' : 'Actualiser'}
               </button>
@@ -111,9 +120,10 @@ function Dashboard({ page, route }: { page: Page; route: string }) {
           </div>
         </header>}
         {error && <p className="notice notice-error" role="alert">{error}</p>}
-        {loading && !updated && page !== '#atelier-cloture' && <div className="page-skeleton" role="status" aria-label="Chargement des résultats Airflow">
+        {loading && !updated && page !== '#atelier-cloture' && page !== '#admin' && <div className="page-skeleton" role="status" aria-label="Chargement des résultats Airflow">
           <span /><span /><span /><span /><span className="page-skeleton-wide" /><span className="page-skeleton-wide" />
         </div>}
+        {page === '#admin' && (administer ? <AdminPage /> : <p className="notice">Cette page est réservée à l’admin.</p>)}
         {updated && page === '#supervision' && <Overview rows={rows} />}
         {updated && page === '#reception' && <IncidentInbox rows={rows} onRefresh={refresh} />}
         {updated && page === '#incidents' && <IncidentDossiers rows={rows}
@@ -149,8 +159,27 @@ function App() {
   useEffect(() => {
     if (landingSections.has(route)) document.getElementById(route.slice(1))?.scrollIntoView()
   }, [route])
+  const [user, setUser] = useState<User | null>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    apiJson<{ user: User | null }>('/api/auth/me').then(data => setUser(data.user))
+      .catch(() => setError('ReFlow ne répond pas. Vérifie que FastAPI est démarré, puis recharge la page.'))
+    return onSessionExpired(() => setUser(null))
+  }, [])
+
+  async function logout() {
+    const response = await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => null)
+    // En cas de panne, la session reste ouverte : l'écran ne doit pas dire le contraire.
+    if (response?.ok || response?.status === 401) setUser(null)
+    else window.alert('Déconnexion impossible. Réessaie dans un instant.')
+  }
+
   const page = pageFor(route)
-  return page ? <Dashboard page={page} route={route} /> : <Landing />
+  if (!page) return <Landing />
+  if (error) return <p className="notice notice-error" role="alert">{error}</p>
+  if (user === undefined) return null
+  if (!user) return <Login onLogin={setUser} />
+  return <UserProvider value={user}><Dashboard page={page} route={route} onLogout={() => void logout()} /></UserProvider>
 }
 
 const root = document.getElementById('root')

@@ -1,3 +1,4 @@
+import { apiFetch, useRights } from './auth'
 import { useEffect, useState } from 'react'
 import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
@@ -31,6 +32,7 @@ type AgentResult = {
 export default function IncidentAgent({ origin, rows, onRefresh, unknown = false }: {
   origin: Execution; rows: Execution[]; onRefresh: () => void; unknown?: boolean
 }) {
+  const { operate } = useRights()
   const [agentResult, setAgentResult] = useState<AgentResult | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [analysisLoading, setAnalysisLoading] = useState(unknown)
@@ -54,7 +56,7 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
     const request = new AbortController()
     async function loadActiveSandbox() {
       try {
-        const response = await fetch('/api/airflow/sandboxes/active', { signal: request.signal })
+        const response = await apiFetch('/api/airflow/sandboxes/active', { signal: request.signal })
         if (!response.ok) return
         const data: { runs: { run_id: string; source_run_id: string }[] } = await response.json()
         const active = data.runs.find(run => run.source_run_id === origin.run_id)
@@ -73,7 +75,7 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
     const params = new URLSearchParams({ dag_id: origin.dag_id, run_id: origin.run_id, task_id: origin.task_id })
     async function loadAnalysis() {
       try {
-        const response = await fetch(`/api/airflow/incidents/agents?${params}`, { signal: request.signal })
+        const response = await apiFetch(`/api/airflow/incidents/agents?${params}`, { signal: request.signal })
         if (response.ok && !request.signal.aborted) setAgentResult(await response.json() as AgentResult)
         else if (!response.ok && response.status !== 404 && !request.signal.aborted) setError('Analyse persistée indisponible.')
       } catch {
@@ -114,7 +116,7 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
         : duplicate ? 'Vérifier les transactions en double' : 'Vérifier le correctif'}</h3>
         <p>{unknownIncident ? 'Aucune règle DataRescue connue ne correspond à cet incident.'
           : 'Le diagnostic déterministe existant guide la validation sur une copie des données.'}</p></div>
-      {unknownIncident && !analysisLoading && !agentResult && <button className="button button-primary" type="button" onClick={() => void analyze()}
+      {operate && unknownIncident && !analysisLoading && !agentResult && <button className="button button-primary" type="button" onClick={() => void analyze()}
         disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec les agents'}</button>}
     </header>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
@@ -175,6 +177,11 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
           <p>La reprise est bloquée et exige une revue humaine.</p></div></li>}
       </ol>
       {waitingRecovery && <p role="status">{recovery ? recoveryLabels[recovery.status] : 'Reprise envoyée à Airflow'}…</p>}
+      {!recovery && !sandbox.launched_by && <>
+        <p className="role-note">L’auteur de ce test est inconnu. Relance-le pour pouvoir approuver la reprise.</p>
+        <SandboxLaunch sourceRunId={origin.run_id} candidates={deterministicCandidates} suggestions={deterministicCandidates}
+          deduplicate={!!duplicate} onLaunched={runId => { setSandboxId(runId); onRefresh() }} />
+      </>}
       <RecoveryApproval row={sandbox} onRefresh={onRefresh} onSubmitted={setSubmitted} />
     </div>}
   </section>

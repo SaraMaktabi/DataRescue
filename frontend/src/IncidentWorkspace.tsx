@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { airflowPost, date, type Execution } from './airflow'
+import { useRights, useUser } from './auth'
+import { airflowPost, date, decisionLabels, type Execution, type IncidentDecision } from './airflow'
 
 type Workspace = {
   assignee: string | null
+  team: string[]
   notes: { id: string; author: string; body: string; created_at: string }[]
 }
 type Handoff = { status: string; facts: string[]; next_step: string; model: string | null }
@@ -68,7 +70,8 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
   const { dag_id, run_id, task_id } = incident
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [name, setName] = useState('')
-  const [author, setAuthor] = useState('')
+  const user = useUser()
+  const { operate } = useRights()
   const [note, setNote] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -102,7 +105,7 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
     setFeedback('')
     if (kind === 'notes') noteId.current ??= crypto.randomUUID()
     const fields = kind === 'assignment' ? { assignee: name.trim() || null }
-      : { note_id: noteId.current, author: author.trim(), body: note.trim() }
+      : { note_id: noteId.current, body: note.trim() }
     try {
       const data = await airflowPost<Workspace>(`incidents/${kind}`, { ...incident, ...fields })
       setWorkspace(data)
@@ -112,7 +115,7 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
         setFeedback('Note ajoutée.')
       } else {
         setName(data.assignee ?? '')
-        setFeedback(data.assignee ? 'Responsable enregistré.' : 'Attribution retirée.')
+        setFeedback(data.assignee ? 'Attribution enregistrée.' : 'Attribution retirée.')
         onRefresh()
       }
     } catch (failure) {
@@ -135,14 +138,17 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
       setRevision(value => value + 1)
     }}>Réessayer</button>}
     {workspace && <div className="team-grid">
-      <div className="team-forms">
+      {operate ? <div className="team-forms">
         <form className="assignment-form" onSubmit={event => { event.preventDefault(); void save('assignment') }}>
-          <label>Responsable
-            <input value={name} maxLength={80} placeholder="Nom de la personne" disabled={saving}
-              onChange={event => setName(event.target.value)} />
+          <label>Personne en charge
+            <select value={name} disabled={saving} onChange={event => setName(event.target.value)}>
+              <option value="">Personne</option>
+              {[...new Set([...(workspace.assignee ? [workspace.assignee] : []), ...workspace.team])].map(member =>
+                <option key={member}>{member}</option>)}
+            </select>
           </label>
           <button className="button button-secondary" disabled={saving || name.trim() === (workspace.assignee ?? '')}>
-            {name.trim() ? 'Enregistrer' : 'Retirer'}
+            Enregistrer
           </button>
         </form>
         <form className="note-form" onSubmit={event => { event.preventDefault(); void save('notes') }}>
@@ -151,14 +157,12 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
               onChange={event => { setNote(event.target.value); noteId.current = null }} />
           </label>
           <div className="note-form-row">
-            <label className="sr-only" htmlFor="note-author">Ton nom</label>
-            <input id="note-author" value={author} maxLength={80} required disabled={saving} placeholder="Ton nom"
-              onChange={event => { setAuthor(event.target.value); noteId.current = null }} />
-            <button className="button button-primary" disabled={saving || !author.trim() || !note.trim()}>Ajouter</button>
+            <span className="role-note">Au nom de {user.name}</span>
+            <button className="button button-primary" disabled={saving || !note.trim()}>Ajouter</button>
           </div>
         </form>
         {feedback && <p role="status" className="team-feedback">{feedback}</p>}
-      </div>
+      </div> : <p className="role-note">{workspace.assignee ? `En charge : ${workspace.assignee}.` : 'Personne n’est encore en charge de cet incident.'}</p>}
       <div className="team-feed">
         {workspace.notes.length > 0 ? <ul className="team-notes">
           {workspace.notes.map(entry => <li key={entry.id}>
@@ -175,4 +179,68 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
   </section>
 }
 
-export { HandoffPanel, TeamPanel }
+/** Clôt un incident, ou le rouvre s’il est déjà clos. */
+function DecisionPanel({ incident, decision, recovering, onRefresh }: {
+  incident: IncidentReference; decision: IncidentDecision | null; recovering: boolean; onRefresh: () => void
+}) {
+  const user = useUser()
+  const { approve } = useRights()
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const decisionId = useRef<string>(null)
+  const ready = !saving && !!reason.trim()
+
+  async function decide(outcome: IncidentDecision['outcome'] | 'reopened') {
+    setSaving(true)
+    setError('')
+    decisionId.current ??= crypto.randomUUID()
+    try {
+      await airflowPost('incidents/decision', {
+        ...incident, decision_id: decisionId.current, outcome, reason: reason.trim(),
+      })
+      setReason('')
+      onRefresh()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Enregistrement impossible.')
+    } finally {
+      decisionId.current = null
+      setSaving(false)
+    }
+  }
+
+  return <section id="final-decision" tabIndex={-1} aria-labelledby="decision-title"
+    className="panel dossier-section dossier-decision team-panel" data-tone={decision ? 'ok' : undefined}>
+    <header>
+      <span className="dossier-decision-icon" aria-hidden="true">{decision ? '✓' : '…'}</span>
+      <div>
+        <h3 id="decision-title">{decision ? `Incident ${decisionLabels[decision.outcome].toLowerCase()}` : 'Décision finale'}</h3>
+        <p>{decision ? decision.reason
+          : recovering ? 'Une reprise est en cours. La décision sera possible après son résultat.'
+          : '« Résolu » si le problème est traité, « Rejeté » si la clôture est abandonnée. La décision est gardée dans le journal d’audit.'}</p>
+      </div>
+    </header>
+    {decision && <dl className="dossier-facts">
+      <div><dt>Décidé par</dt><dd>{decision.author}</dd></div>
+      <div><dt>Le</dt><dd>{date.format(new Date(decision.created_at))}</dd></div>
+    </dl>}
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {!recovering && !approve && <p className="role-note">Seule une personne responsable peut {decision ? 'rouvrir' : 'clore'} cet incident.</p>}
+    {!recovering && approve && <form className="note-form" onSubmit={event => event.preventDefault()}>
+      <label>{decision ? 'Motif de la réouverture' : 'Motif'}
+        <textarea value={reason} rows={2} maxLength={1000} disabled={saving}
+          placeholder={decision ? 'Pourquoi reprendre cet incident ?' : 'Ce qui a été fait ou décidé…'}
+          onChange={event => setReason(event.target.value)} />
+      </label>
+      <div className="note-form-row">
+        <span className="role-note">Au nom de {user.name}</span>
+        {decision ? <button type="button" className="button button-secondary" disabled={!ready} onClick={() => void decide('reopened')}>Rouvrir</button> : <>
+          <button type="button" className="button button-secondary" disabled={!ready} onClick={() => void decide('rejected')}>Rejeter</button>
+          <button type="button" className="button button-primary" disabled={!ready} onClick={() => void decide('resolved')}>Marquer résolu</button>
+        </>}
+      </div>
+    </form>}
+  </section>
+}
+
+export { DecisionPanel, HandoffPanel, TeamPanel }

@@ -1,10 +1,11 @@
-import { incidentHref, operationHref, recordedAt, recoveryLabels, sandboxOrigin, type Execution } from './airflow'
+import { apiFetch } from './auth'
+import { decisionLabels, incidentHref, operationHref, recordedAt, recoveryLabels, sandboxOrigin, type Execution } from './airflow'
 
 export type InboxFilter = 'todo' | 'active' | 'done'
 export type ActiveSandbox = { run_id: string; source_run_id: string }
 
 export async function loadActiveSandboxes(signal: AbortSignal): Promise<ActiveSandbox[]> {
-  const response = await fetch('/api/airflow/sandboxes/active', { signal })
+  const response = await apiFetch('/api/airflow/sandboxes/active', { signal })
   if (!response.ok) throw new Error('Suivi indisponible')
   const data: { runs: ActiveSandbox[] } = await response.json()
   return data.runs
@@ -28,7 +29,7 @@ export function incidentTitle(row: Execution) {
   if (diagnosis?.id === 'R1' && diagnosis.missing_columns.length === 1 && diagnosis.missing_columns[0] === 'amount') {
     return 'Colonne des montants manquante'
   }
-  if (diagnosis?.id === 'R7') return 'Écart entre débits et crédits'
+  if (diagnosis?.id === 'R7') return 'Écart de réconciliation'
   return diagnosis?.label ?? row.task_id
 }
 
@@ -45,6 +46,8 @@ export function incidentAction(row: Execution, rows: Execution[], activeSandbox?
   const item = { row, at }
   const todo = (status: string, action: string, destination = href) =>
     ({ ...item, filter: 'todo' as const, status, action, href: destination })
+  if (row.decision) return { ...item, at: row.decision.created_at, filter: 'done' as const,
+    status: decisionLabels[row.decision.outcome], action: 'Consulter le dossier', href }
   if (reconciliation?.id === 'R7') return todo('Revue humaine requise', 'Examiner l’écart')
   if (recovery?.status === 'completed') return { ...item, filter: 'done' as const, status: 'Reprise terminée',
     action: 'Consulter les rapports', href: operationHref('recovery', recovery.run_id) }

@@ -156,10 +156,10 @@ complets des rapports. La ligne **Validation · clôture jusqu’à Gold** dans
 Prevyn présente la prévision et le résultat de Silver pour ce run. Le statut
 global de la clôture et l'export se vérifient dans Airflow.
 
-Un écart de réconciliation est renseigné dans le rapport via
-`is_reconciled = false`. Gold conserve les rapports et le lignage, puis
-`check_recovery_allowed` applique R7. En cas d'écart, cette tâche échoue sans
-réessai et bloque `notify_completion`. Prevyn affiche **Reprise refusée** et
+Un écart de réconciliation est renseigné dans la table Gold via
+`is_reconciled = false`. `check_recovery_allowed` applique ensuite R7. En cas
+d'écart, cette tâche échoue sans réessai et bloque le lignage, l'export des
+rapports et `notify_completion`. Prevyn affiche **Reprise refusée** et
 **Revue humaine requise**, avec le nombre de jours concernés et jusqu'à dix écarts.
 
 ### Vérifier R7 depuis les transactions
@@ -171,7 +171,7 @@ isolé du run.
 | Paramètres | Résultat attendu |
 | --- | --- |
 | `{"validation_scenario":"gold_balanced"}` | Quatre transactions sur deux jours. Les deux journées sont réconciliées dans `reconciliation_check.csv` et `notify_completion` réussit. |
-| `{"validation_scenario":"gold_mismatch"}` | Le crédit de 25 du 30 novembre est retiré. Le rapport est exporté avec un écart de −25 pour cette journée. `check_recovery_allowed` échoue et bloque `notify_completion`. |
+| `{"validation_scenario":"gold_mismatch"}` | Le crédit de 25 du 30 novembre est retiré. L'écart de −25 est enregistré pour cette journée. `check_recovery_allowed` échoue et aucun rapport n'est exporté. |
 
 Dans Prevyn, ouvre **Exécutions Airflow** et retrouve les runs par les libellés
 **Clôture équilibrée** et **Clôture avec écart**. Pour le second run, ouvre

@@ -26,8 +26,8 @@ def test_only_identical_copies_can_be_sent_to_sandbox(tmp_path, conflicts):
 
 def test_duplicate_sandbox_submits_the_explicit_action(monkeypatch):
     monkeypatch.setattr(airflow_operations, "repair_plan", lambda *_: {})
-    monkeypatch.setattr(airflow_operations, "launch", lambda kind, request_id, conf: conf)
+    monkeypatch.setattr(airflow_operations, "launch", lambda kind, request_id, conf, user: conf)
     request = airflow_operations.SandboxLaunch(
         request_id=UUID(int=1), source_run_id="duplicates", confirm_mapping=True, repair_kind="deduplicate",
     )
-    assert airflow_operations.launch_sandbox(request)["repair_kind"] == "deduplicate"
+    assert airflow_operations.launch_sandbox(request, None)["repair_kind"] == "deduplicate"

@@ -7,10 +7,15 @@ from fastapi import HTTPException
 
 from src.api import dashboard
 from src.api.airflow_recovery import AirflowUnavailable
+from src.api.auth import User, record_launch
 from src.collector.airflow_events import write_run_record
 from src.pipeline.recovery import approve_recovery, list_recovery_approvals, require_recovery_approval
 from src.pipeline.silver.sandbox import SANDBOX_DAG_ID, SANDBOX_TASK_ID
 from src.pipeline.silver.schema import SILVER_COLUMNS, SilverSchemaError
+
+OPERATOR = User(username="sara", name="Sara", role="operator")
+MANAGER = User(username="malak", name="Malak", role="manager")
+OTHER_MANAGER = User(username="badr", name="Badr", role="manager")
 
 
 class AirflowRecoveryTests(unittest.TestCase):
@@ -21,7 +26,7 @@ class AirflowRecoveryTests(unittest.TestCase):
         self.incidents = self.root / "data" / "incidents"
         self.database = self.root / "approvals.sqlite"
         self.confirmation = dashboard.RecoveryConfirmation(
-            sandbox_run_id="sandbox-1", approved_by="Opératrice de test", confirmed=True,
+            sandbox_run_id="sandbox-1", confirmed=True,
         )
         columns = ["amount_renamed" if column == "amount" else column for column in SILVER_COLUMNS]
         write_run_record({
@@ -37,6 +42,7 @@ class AirflowRecoveryTests(unittest.TestCase):
             },
         }
         write_run_record(self.sandbox, self.incidents)
+        record_launch("sandbox-1", "sandbox", OPERATOR)
 
     def test_dispatch_retry_keeps_original_approval_and_run_id(self):
         with (
@@ -44,19 +50,27 @@ class AirflowRecoveryTests(unittest.TestCase):
             patch.object(dashboard, "submit_recovery", side_effect=[AirflowUnavailable("Test"), None]) as dispatch,
         ):
             with self.assertRaises(HTTPException) as failure:
-                dashboard.create_recovery(self.confirmation)
+                dashboard.create_recovery(self.confirmation, MANAGER)
             self.assertEqual(failure.exception.status_code, 503)
             original, = list_recovery_approvals(self.database).values()
             self.assertIsNone(original.submitted_at)
-            retry = self.confirmation.model_copy(update={"approved_by": "Autre nom"})
-            self.assertEqual(dashboard.create_recovery(retry), {"run_id": original.run_id})
-            self.assertEqual(dashboard.create_recovery(retry), {"run_id": original.run_id})
+            self.assertEqual(dashboard.create_recovery(self.confirmation, OTHER_MANAGER), {"run_id": original.run_id})
+            self.assertEqual(dashboard.create_recovery(self.confirmation, OTHER_MANAGER), {"run_id": original.run_id})
             self.assertEqual(dispatch.call_count, 2)
             self.assertEqual(dispatch.call_args_list[0], dispatch.call_args_list[1])
 
         recorded = require_recovery_approval(self.database, self.incidents, original.run_id)
-        self.assertEqual(recorded.approved_by, original.approved_by)
+        self.assertEqual(recorded.approved_by, "Malak")
         self.assertIsNotNone(recorded.submitted_at)
+
+    def test_the_person_who_tested_the_fix_cannot_approve_it(self):
+        record_launch("sandbox-2", "sandbox", MANAGER)
+        for run_id, status in (("sandbox-2", 403), ("lancé-hors-reflow", 409)):
+            with patch.multiple(dashboard, ROOT=self.root, APPROVALS_DB=self.database), \
+                    self.assertRaises(HTTPException) as failure:
+                dashboard.create_recovery(self.confirmation.model_copy(update={"sandbox_run_id": run_id}), MANAGER)
+            self.assertEqual(failure.exception.status_code, status)
+        self.assertEqual(list_recovery_approvals(self.database), {})
 
     def test_worker_requires_approval_and_unchanged_sandbox_evidence(self):
         with self.assertRaisesRegex(ValueError, "Approbation humaine introuvable"):
@@ -66,7 +80,7 @@ class AirflowRecoveryTests(unittest.TestCase):
             patch.multiple(dashboard, ROOT=self.root, APPROVALS_DB=self.database),
             patch.object(dashboard, "submit_recovery"),
         ):
-            run_id = dashboard.create_recovery(self.confirmation)["run_id"]
+            run_id = dashboard.create_recovery(self.confirmation, MANAGER)["run_id"]
 
         evidence = self.sandbox["sandbox_validation"] | {"bronze_version": 1}
         write_run_record(self.sandbox | {"sandbox_validation": evidence}, self.incidents)

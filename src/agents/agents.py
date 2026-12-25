@@ -8,7 +8,7 @@ import json
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.agents.config import AGENT_MODEL
 from src.llm_agent.diagnosis import ask_ollama
@@ -27,6 +27,14 @@ class DiagnosisResult(BaseModel):
     # Explanatory text only. It is never interpreted or executed.
     suggested_solution: str = ""
     requires_human_review: bool
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def percentage_to_ratio(cls, value: object) -> object:
+        """Les petits modèles locaux répondent souvent 75 au lieu de 0.75."""
+        if isinstance(value, (int, float)) and 1 < value <= 100:
+            return value / 100
+        return value
 
 
 class SupervisorDecision(BaseModel):
@@ -63,6 +71,7 @@ def diagnosis_agent(incident: dict) -> DiagnosisResult:
             "Actions autorisées uniquement: rename_column, deduplicate, increase_memory, "
             "retry_source, human_review, stop_pipeline. Fournis aussi suggested_solution, "
             "qui est uniquement un texte explicatif et ne doit jamais être exécuté. "
+            "confidence est un nombre entre 0 et 1, par exemple 0.6. "
             "Réponds selon le JSON Schema."
         )},
         {"role": "user", "content": _incident_json(incident)},

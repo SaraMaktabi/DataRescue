@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { taskNames } from './airflow'
 import './impact-graph.css'
@@ -54,7 +55,7 @@ export default function ImpactGraph({ taskId, rule }: { taskId: string; rule?: s
     const query = new URLSearchParams({ task_id: taskId, ...(rule ? { rule } : {}) })
     setGraph(null)
     setFailed(false)
-    fetch(`/api/lineage?${query}`, { signal: request.signal })
+    apiFetch(`/api/lineage?${query}`, { signal: request.signal })
       .then(response => { if (!response.ok) throw new Error(); return response.json() as Promise<Lineage> })
       .then(setGraph)
       .catch(() => { if (!request.signal.aborted) setFailed(true) })

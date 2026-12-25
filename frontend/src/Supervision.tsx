@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 import { useEffect, useState, type CSSProperties } from 'react'
 import Brand from './Brand'
 import {
@@ -47,7 +48,7 @@ export function Overview({ rows }: { rows: Execution[] }) {
   const distribution = [
     { label: 'À traiter', count: incidents.length, status: 'todo' },
     { label: 'En cours', count: inbox.filter(item => item.filter === 'active').length, status: 'active' },
-    { label: 'Résolus', count: inbox.filter(item => item.filter === 'done').length, status: 'done' },
+    { label: 'Clos', count: inbox.filter(item => item.filter === 'done').length, status: 'done' },
   ]
   const [ringFocus, setRingFocus] = useState<string | null>(null)
   const visibleStates = distribution.filter(item => item.count > 0)
@@ -191,7 +192,7 @@ export function Pipeline({ rows }: { rows: Execution[] }) {
     if (!latestRun) return
     const request = new AbortController()
     setDetailsState('loading')
-    fetch(`/api/airflow/operations/closing/${encodeURIComponent(latestRun)}`, { signal: request.signal })
+    apiFetch(`/api/airflow/operations/closing/${encodeURIComponent(latestRun)}`, { signal: request.signal })
       .then(response => { if (!response.ok) throw new Error(); return response.json() as Promise<RunDetails> })
       .then(data => { if (!request.signal.aborted) { setDetails(data); setDetailsState('ok') } })
       .catch(() => { if (!request.signal.aborted) { setDetails(null); setDetailsState('error') } })

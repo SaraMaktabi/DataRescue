@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   executionsHref, incidentHref, number, recoveryLabels, score, sourceNames, taskNames, type Execution,
@@ -18,7 +19,7 @@ const actors: Record<Actor, { label: string; hint: string; icon: ReactNode }> = 
   rule: { label: 'Règles', hint: 'Moteur déterministe YAML', icon: <path d="M6 4h9l3 3v13H6zM9 10h6M9 14h6M9 18h3" /> },
   llm: { label: 'Agent LLM', hint: 'Ollama · cas inconnus', icon: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z" /> },
   validator: { label: 'Validateur', hint: 'Bac à sable et contrôle des totaux', icon: <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM9 12l2 2 4-4" /> },
-  human: { label: 'Humain', hint: 'Approbations et notes', icon: <path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" /> },
+  human: { label: 'Humain', hint: 'Actions, approbations et notes', icon: <path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" /> },
 }
 const actorOrder: Actor[] = ['ml', 'rule', 'llm', 'validator', 'human']
 
@@ -101,7 +102,7 @@ function rowEvents(rows: Execution[]): AuditEvent[] {
           id: `recovery:${recovery.run_id}`, at: ends.sort().at(-1) ?? recovery.approved_at, kind: 'validator',
           decision: recovery.status === 'completed' ? 'completed' : 'refused',
           title: recovery.status === 'refused' ? 'Reprise bloquée par le contrôle des totaux' : recoveryLabels[recovery.status],
-          detail: recovery.status === 'refused' ? 'Débits et crédits ne sont pas équilibrés : aucune relance possible.'
+          detail: recovery.status === 'refused' ? 'Les totaux ne concordent pas : aucune relance possible.'
             : recovery.status === 'completed' ? 'Sauvegarde vérifiée, tâches relancées et rapports Gold publiés.'
             : 'La reprise ciblée a échoué.',
           run: { dag_id: null, run_id: recovery.run_id, task_id: null },
@@ -139,7 +140,7 @@ export default function AuditJournal({ rows }: { rows: Execution[] }) {
 
   useEffect(() => {
     const request = new AbortController()
-    fetch('/api/audit', { signal: request.signal })
+    apiFetch('/api/audit', { signal: request.signal })
       .then(response => { if (!response.ok) throw new Error(); return response.json() as Promise<{ events: AuditEvent[] }> })
       .then(data => setExtra(data.events))
       .catch(() => { if (!request.signal.aborted) setExtraError(true) })

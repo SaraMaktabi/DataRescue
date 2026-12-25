@@ -9,10 +9,10 @@ DAG de clôture journalière DataRescue.
   4. quality_check_transactions    (contrôles qualité)
   5. gold_daily_account_summary    (agrégats comptes)
   6. gold_daily_merchant_summary   (agrégats marchands)
-  7. gold_reconciliation_check     (réconciliation débits/crédits)
+  7. gold_reconciliation_check     (aucune perte entre la source et Gold)
+     check_recovery_allowed       (escalade R7 si écart)
   8. lineage_update                (graphe NetworkX)
   9. report_export                 (export reporting)
-     check_recovery_allowed       (escalade R7 si écart)
  10. notify_completion             (clôture + audit)
 
 Exécution manuelle uniquement (schedule=None) pour le PFA.
@@ -41,11 +41,12 @@ from src.pipeline.closing_tasks import (
 )
 from src.pipeline.validation import (
     GOLD_VALIDATION_CASES, IMPORTED_SCENARIO, VALIDATION_CASES, prepare_source,
-    transaction_source, transaction_table, validation_case,
+    rejected_table, transaction_source, transaction_table, validation_case,
 )
 from src.prediction.airflow_score import predict_silver
 from src.prediction.memory_risk import DEMO_DELAY_SECONDS, MEMORY_BUDGETS, SimulatedMemoryPressure, simulated_peak
 from src.rules.reconciliation import RECOVERY_GATE_TASK, RECONCILIATION_TASK, check_recovery_allowed
+from src.rules.source import check_source
 from src.utils.logging import get_logger
 
 log = get_logger("dag_daily_close")
@@ -64,8 +65,7 @@ def extract_transactions(**context) -> dict:
     import pandas as pd
 
     path = prepare_source(context)
-    if not path.exists():
-        raise FileNotFoundError(f"Fichier source introuvable : {path}")
+    check_source(path)
 
     df = pd.read_csv(path, nrows=1)
     log.info("Source OK : %s | colonnes=%s", path, list(df.columns))
@@ -107,7 +107,9 @@ def bronze_ingest(**context) -> dict:
 
 def silver_clean(**context) -> dict:
     """Nettoyage Bronze -> Silver."""
-    from src.pipeline.silver.transform import check_bronze_duplicates, clean_transactions
+    from src.pipeline.silver.transform import (
+        check_bronze_amounts, check_bronze_duplicates, clean_transactions, save_silver,
+    )
     from src.pipeline.spark_session import get_spark
 
     if budget := MEMORY_BUDGETS.get(validation_case(context)):
@@ -120,16 +122,10 @@ def silver_clean(**context) -> dict:
     spark = get_spark("DAG-Silver")
     try:
         df = spark.read.format("delta").load(str(transaction_table(context, "bronze")))
-        cleaned = clean_transactions(df)
+        clean_transactions(df)  # Vérifie le schéma avant les contrôles de contenu.
         check_bronze_duplicates(df)
-        df = cleaned
-        count = df.count()
-        (
-            df.write
-            .format("delta")
-            .mode("overwrite")
-            .save(str(transaction_table(context, "silver")))
-        )
+        check_bronze_amounts(df)
+        counts = save_silver(df, transaction_table(context, "silver"), rejected_table(context))
     finally:
         failure_in_progress = sys.exc_info()[0] is not None
         try:
@@ -138,8 +134,8 @@ def silver_clean(**context) -> dict:
             if not failure_in_progress:
                 raise
             log.warning("Impossible d'arrêter Spark après l'échec Silver", exc_info=True)
-    log.info("Silver : %d lignes", count)
-    return {"silver_count": count}
+    log.info("Silver : %(silver_count)d lignes, %(rejected_count)d rejetées", counts)
+    return counts
 
 
 def continue_to_gold(**context) -> bool:
@@ -176,7 +172,9 @@ with DAG(
     },
 ) as dag:
 
-    t1_extract = PythonOperator(task_id="extract_transactions", python_callable=extract_transactions)
+    t1_extract = PythonOperator(
+        task_id="extract_transactions", python_callable=extract_transactions, on_failure_callback=collect_failure,
+    )
     t2_bronze = PythonOperator(task_id="bronze_ingest", python_callable=bronze_ingest)
     silver_score = PythonOperator(
         task_id="predict_silver_failure",
@@ -214,5 +212,6 @@ with DAG(
     t1_extract >> t2_bronze >> silver_score >> t3_silver >> t4_quality
     t4_quality >> validation_gate >> [t5_gold_accounts, t6_gold_merchants]
     [t5_gold_accounts, t6_gold_merchants] >> t7_reconciliation
-    t7_reconciliation >> [t8_lineage, t9_report]
-    [t8_lineage, t9_report] >> recovery_gate >> t10_notify
+    # Rien n'est publié tant que R7 n'a pas validé la clôture.
+    t7_reconciliation >> recovery_gate >> [t8_lineage, t9_report]
+    [t8_lineage, t9_report] >> t10_notify

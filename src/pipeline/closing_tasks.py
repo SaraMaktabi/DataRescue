@@ -1,6 +1,9 @@
 """Tâches de clôture partagées par le DAG principal et la reprise Silver."""
 
-from src.pipeline.validation import pipeline_delta, report_directory, transaction_table
+from src.pipeline.validation import (
+    DOUBLE_ENTRY_CASES, RECOVERY_SCENARIO, pipeline_delta, rejected_table, report_directory, transaction_table,
+    validation_case,
+)
 from src.utils.logging import get_logger
 
 log = get_logger("dag_daily_close")
@@ -71,8 +74,18 @@ def gold_daily_merchant_summary(**context) -> dict:
     return {"gold_merchant_summary_count": count}
 
 
+def source_scenario(context: dict) -> str | None:
+    """Scénario d'origine des données, y compris pendant une reprise."""
+    scenario = validation_case(context)
+    if scenario != RECOVERY_SCENARIO:
+        return scenario
+    from src.pipeline.recovery import PREPARE_TASK
+
+    return context["ti"].xcom_pull(task_ids=PREPARE_TASK)["source_scenario"]
+
+
 def gold_reconciliation_check(**context) -> dict:
-    """Contrôle débits = crédits par jour (règle R7)."""
+    """Contrôle R7 : aucune transaction perdue entre la source et Gold."""
     from src.pipeline.gold.aggregate import build_reconciliation_check, summarize_reconciliation
     from src.pipeline.spark_session import get_spark
     from src.utils.logging import get_logger
@@ -81,13 +94,21 @@ def gold_reconciliation_check(**context) -> dict:
     spark = get_spark("DAG-Gold-Recon")
 
     try:
-        silver = spark.read.format("delta").load(str(transaction_table(context, "silver")))
-        recon = build_reconciliation_check(silver).cache()
+        source, rejected, accounts = (
+            spark.read.format("delta").load(str(path)) for path in (
+                transaction_table(context, "bronze"), rejected_table(context),
+                pipeline_delta(context, "gold", "daily_account_summary"),
+            )
+        )
+        recon = build_reconciliation_check(
+            source, rejected, accounts, double_entry=source_scenario(context) in DOUBLE_ENTRY_CASES,
+        ).cache()
         summary = summarize_reconciliation(recon)
         (
             recon.write
             .format("delta")
             .mode("overwrite")
+            .option("overwriteSchema", "true")
             .save(str(pipeline_delta(context, "gold", "reconciliation_check")))
         )
     finally:

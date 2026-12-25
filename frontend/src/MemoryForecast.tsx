@@ -3,7 +3,7 @@ import { amount, date, score, type Execution } from './airflow'
 export default function MemoryForecast({ row }: { row: Execution }) {
   const memory = row.prediction?.memory
   if (!memory || !row.prediction) return null
-  const lead = row.diagnosis?.id === 'MEM' ? row.diagnosis.lead_seconds : null
+  const lead = row.diagnosis?.id === 'R4' ? row.diagnosis.lead_seconds : null
   return <section className="panel dossier-section studio-panel">
     <h3>Prévision mémoire · simulation</h3>
     <p><strong>{memory.alert ? 'Alerte avant Silver' : 'Aucune alerte mémoire'}</strong>

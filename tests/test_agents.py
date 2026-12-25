@@ -126,3 +126,14 @@ def test_model_configuration(monkeypatch):
     from src.agents import config
     importlib.reload(config)
     assert config.AGENT_MODEL == "qwen2.5:7b"
+
+
+@pytest.mark.parametrize(("answer", "expected"), [(75, 0.75), (0.75, 0.75), (1, 1), (5, 0.05)])
+def test_confidence_given_as_a_percentage_is_converted(answer, expected):
+    assert diagnosis(confidence=answer).confidence == expected
+
+
+@pytest.mark.parametrize("answer", [-1, 101])
+def test_confidence_out_of_range_is_still_refused(answer):
+    with pytest.raises(ValueError):
+        diagnosis(confidence=answer)

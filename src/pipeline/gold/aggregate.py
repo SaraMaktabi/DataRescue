@@ -3,8 +3,8 @@ Agrégats Gold : tables métier calculées à partir de Silver.
 
 Tables produites :
 - gold/daily_account_summary   : agrégats par compte et par jour
-- gold/daily_merchant_summary  : agrégats par marchand et par jour (à venir)
-- gold/reconciliation_check    : contrôle débits = crédits (à venir)
+- gold/daily_merchant_summary  : agrégats par marchand et par jour
+- gold/reconciliation_check    : contrôle de la source jusqu'à Gold
 
 Usage :
     uv run python -m src.pipeline.gold.aggregate
@@ -54,37 +54,54 @@ def build_daily_account_summary(silver: DataFrame) -> DataFrame:
     )
     return summary
 
-def build_reconciliation_check(silver: DataFrame) -> DataFrame:
-    """
-    Contrôle de réconciliation : débits = crédits par jour.
+def daily_control(transactions: DataFrame, prefix: str) -> DataFrame:
+    """Nombre et montant des transactions brutes par jour, sans supposer leur validité."""
+    amount = F.expr("try_cast(amount as double)")
+    usable = amount.isNotNull() & ~F.isnan(amount) & (F.abs(amount) != float("inf"))
+    return (
+        transactions.withColumn("date", F.to_date(F.expr("try_cast(timestamp as timestamp)")))
+        .groupBy("date")
+        .agg(F.count("*").alias(f"{prefix}_count"),
+             F.sum(F.when(usable, amount).otherwise(0.0)).alias(f"{prefix}_amount"))
+    )
 
-    Colonnes de sortie :
-    - date
-    - total_debits
-    - total_credits
-    - difference     (credits - debits)
-    - is_reconciled  (true si difference == 0)
-    """
-    df = silver.withColumn("date", F.to_date("timestamp"))
 
-    recon = (
-        df.groupBy("date")
-        .agg(
-            F.sum(F.when(F.col("amount") < 0, F.abs(F.col("amount"))).otherwise(0.0)).alias("total_debits"),
-            F.sum(F.when(F.col("amount") > 0, F.col("amount")).otherwise(0.0)).alias("total_credits"),
-        )
-        .withColumn("difference", F.round(F.col("total_credits") - F.col("total_debits"), 2))
-        .withColumn("is_reconciled", F.col("difference") == 0)
-        .select(
-            "date",
-            F.round("total_debits", 2).alias("total_debits"),
-            F.round("total_credits", 2).alias("total_credits"),
-            "difference",
-            "is_reconciled",
-        )
+def build_reconciliation_check(source: DataFrame, rejected: DataFrame, accounts: DataFrame, *,
+                               double_entry: bool) -> DataFrame:
+    """
+    Contrôle R7 par jour, du fichier source jusqu'aux comptes Gold.
+
+    Chaque transaction de la source doit se retrouver dans Gold ou dans les rejets
+    tracés, avec le même montant. Pour un fichier en partie double, les débits
+    doivent aussi être égaux aux crédits.
+
+    - lost_transactions / lost_amount : source - gold - rejets
+    - difference                      : crédits - débits
+    """
+    gold = accounts.groupBy("date").agg(
+        F.sum("transaction_count").alias("gold_count"),
+        F.sum(F.col("total_credits") - F.col("total_debits")).alias("gold_amount"),
+        F.sum("total_debits").alias("total_debits"),
+        F.sum("total_credits").alias("total_credits"),
+    )
+    sides = daily_control(source, "source").unionByName(
+        daily_control(rejected, "rejected"), allowMissingColumns=True,
+    ).unionByName(gold, allowMissingColumns=True)
+    counts = ("source_count", "rejected_count", "gold_count")
+    amounts = ("source_amount", "rejected_amount", "gold_amount", "total_debits", "total_credits")
+    balanced = (F.col("lost_transactions") == 0) & (F.col("lost_amount") == 0)
+    if double_entry:
+        balanced = balanced & (F.col("difference") == 0)
+    return (
+        sides.groupBy("date")
+        .agg(*(F.coalesce(F.sum(name), F.lit(0)).alias(name) for name in counts),
+             *(F.round(F.coalesce(F.sum(name), F.lit(0.0)), 2).alias(name) for name in amounts))
+        .withColumn("lost_transactions", F.expr("source_count - gold_count - rejected_count"))
+        .withColumn("lost_amount", F.round(F.expr("source_amount - gold_amount - rejected_amount"), 2))
+        .withColumn("difference", F.round(F.expr("total_credits - total_debits"), 2))
+        .withColumn("is_reconciled", balanced)
         .orderBy("date")
     )
-    return recon
 
 
 def summarize_reconciliation(recon: DataFrame) -> dict:
@@ -93,8 +110,10 @@ def summarize_reconciliation(recon: DataFrame) -> dict:
     non_reconciled = mismatches.count()
     examples = []
     if non_reconciled:
-        sample = mismatches.orderBy("date").select("date", "total_debits", "total_credits", "difference").limit(10)
-        examples = [{**row.asDict(), "date": row.date.isoformat()} for row in sample.collect()]
+        sample = mismatches.orderBy("date").select(
+            "date", "total_debits", "total_credits", "difference", "lost_transactions", "lost_amount",
+        ).limit(10)
+        examples = [{**row.asDict(), "date": row.date.isoformat() if row.date else None} for row in sample.collect()]
     return {"days": days, "non_reconciled": non_reconciled, "examples": examples}
 
 
@@ -150,7 +169,11 @@ def main() -> None:
 
     # --- Réconciliation ---
     log.info("=== Agrégats Gold : reconciliation_check ===")
-    recon = build_reconciliation_check(silver)
+    recon = build_reconciliation_check(
+        spark.read.format("delta").load(str(data_delta("bronze", "transactions"))),
+        spark.read.format("delta").load(str(data_delta("silver", "rejected_transactions"))),
+        summary, double_entry=False,
+    )
     recon_count = recon.count()
     log.info("Lignes réconciliation : %d", recon_count)
 
@@ -159,6 +182,7 @@ def main() -> None:
         recon.write
         .format("delta")
         .mode("overwrite")
+        .option("overwriteSchema", "true")
         .save(str(recon_path))
     )
     log.info("Écrit : %s", recon_path)

@@ -1,9 +1,10 @@
+import { apiFetch, useRights } from './auth'
 import { useEffect, useRef, useState } from 'react'
 import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
 import MemoryForecast from './MemoryForecast'
 import {
-  airflowPost, amount, date, executionsHref, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames,
+  airflowPost, amount, date, executionsHref, gapDate, gapDetails, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames,
   sourceNames, taskNames,
   type Execution, type RunKind,
 } from './airflow'
@@ -12,7 +13,7 @@ import './closing-studio.css'
 const scenarios = {
   gold_balanced: { mark: '=', title: 'Clôture équilibrée', description: 'Vérifier le chemin complet jusqu’à la notification et aux rapports Gold.' },
   missing_amount: { mark: '↻', title: 'Incident de schéma', description: 'Diagnostiquer R1, tester le correctif en bac à sable et approuver la reprise.' },
-  gold_mismatch: { mark: '≠', title: 'Écart de réconciliation', description: 'Vérifier l’export Gold et le blocage de la clôture par R7.' },
+  gold_mismatch: { mark: '≠', title: 'Écart de réconciliation', description: 'Vérifier que R7 bloque la clôture avant toute publication.' },
   memory_pressure: { mark: '!', title: 'Pression mémoire simulée', description: 'Observer le score avant Silver et mesurer le temps entre l’alerte et l’échec simulé.' },
   memory_safe: { mark: '✓', title: 'Budget mémoire suffisant', description: 'Relancer le même volume avec un budget simulé plus élevé.' },
 }
@@ -32,18 +33,15 @@ const taskOrder = [
   'validate_schema_repair', 'prepare_recovery', 'extract_transactions', 'bronze_ingest',
   'predict_silver_failure', 'silver_clean', 'quality_check_transactions', 'continue_to_gold',
   'gold_daily_account_summary', 'gold_daily_merchant_summary', 'gold_reconciliation_check',
-  'lineage_update', 'report_export', 'check_recovery_allowed', 'notify_completion',
+  'check_recovery_allowed', 'lineage_update', 'report_export', 'notify_completion',
 ]
-const recoveryOrder = [...taskOrder]
-recoveryOrder.splice(recoveryOrder.indexOf('check_recovery_allowed'), 1)
-recoveryOrder.splice(recoveryOrder.indexOf('lineage_update'), 0, 'check_recovery_allowed')
 type Operation = {
   state: string
   scenario: keyof typeof scenarioNames | null
   source_run_id: string | null
   tasks: { id: string; state: string | null }[]
   reports: (keyof typeof reports)[]
-  reconciliation: { days: number; non_reconciled: number } | null
+  reconciliation: { days: number; non_reconciled: number; rejected?: number } | null
 }
 type CsvPreview = { columns: string[]; rows: number; amount_columns: string[]; amount_ready: boolean }
 const maxCsvBytes = 5 * 1024 * 1024
@@ -80,7 +78,7 @@ function ImportPanel() {
     const request = new AbortController()
     async function inspect(file: File) {
       try {
-        const response = await fetch('/api/airflow/closings/import/preview', {
+        const response = await apiFetch('/api/airflow/closings/import/preview', {
           method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file, signal: request.signal,
         })
         const result = await response.json()
@@ -102,7 +100,7 @@ function ImportPanel() {
     setPending(true)
     setError('')
     try {
-      const response = await fetch(`/api/airflow/closings/import/${requestId.current}`, {
+      const response = await apiFetch(`/api/airflow/closings/import/${requestId.current}`, {
         method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file,
       })
       const result = await response.json()
@@ -190,6 +188,7 @@ function ImportPanel() {
 function LaunchPanel({ rows, initialScenario, initialMode }: {
   rows: Execution[]; initialScenario: Scenario; initialMode: 'import' | 'demo'
 }) {
+  const { operate } = useRights()
   const [mode, setMode] = useState(initialMode)
   const [selected, setSelected] = useState<Scenario>(initialScenario)
   const [pending, setPending] = useState(false)
@@ -225,7 +224,8 @@ function LaunchPanel({ rows, initialScenario, initialMode }: {
         <li>Réception</li><li>Contrôles</li><li>Rapports</li>
       </ol>
     </section>
-    <div className="segmented-control studio-modes" role="group" aria-label="Choisir un parcours">
+    {!operate && <p className="notice">Ton rôle permet de suivre les clôtures. Un opérateur ou un responsable peut en lancer une.</p>}
+    {operate && <><div className="segmented-control studio-modes" role="group" aria-label="Choisir un parcours">
       <button type="button" aria-pressed={mode === 'import'} onClick={() => setMode('import')}>Importer un CSV</button>
       <button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>Essayer une démonstration</button>
     </div>
@@ -251,7 +251,7 @@ function LaunchPanel({ rows, initialScenario, initialMode }: {
       </button>
     </div>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    </div>
+    </div></>}
     {recent.length > 0 && <section className="panel studio-recent">
       <h2>Reprendre le suivi</h2>
       <ul>{recent.map(row => {
@@ -293,7 +293,7 @@ function RunView({ kind, runId, rows, onRefresh }: {
     let terminalReads = 0
     async function load() {
       try {
-        const response = await fetch(endpoint, { signal: request.signal })
+        const response = await apiFetch(endpoint, { signal: request.signal })
         const data = await response.json()
         if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Suivi indisponible.')
         if (request.signal.aborted) return
@@ -328,10 +328,10 @@ function RunView({ kind, runId, rows, onRefresh }: {
   const sourceRun = origin ?? (linkedSandbox && sandboxOrigin(linkedSandbox))
   const incident = runRows.find(row => row.diagnosis) ?? (sourceRun ? rows.find(row =>
     row.source === 'pipeline' && row.run_id === sourceRun && row.diagnosis) : undefined)
-  const order = kind === 'recovery' ? recoveryOrder : taskOrder
-  const tasks = run?.tasks.slice().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) ?? []
+  const tasks = run?.tasks.slice().sort((a, b) => taskOrder.indexOf(a.id) - taskOrder.indexOf(b.id)) ?? []
   const settled = tasks.filter(task => task.state &&
     ['success', 'failed', 'upstream_failed', 'skipped', 'removed'].includes(task.state)).length
+  const rejected = run?.reconciliation?.rejected ?? 0
   const reconciliation = run?.reconciliation ?? (mismatch?.diagnosis?.id === 'R7' ? mismatch.diagnosis : null)
   const title = run?.scenario === 'imported_csv' ? scenarioNames.imported_csv :
     run?.scenario && Object.hasOwn(scenarios, run.scenario) ? scenarios[run.scenario as Scenario].title : titles[kind]
@@ -409,8 +409,9 @@ function RunView({ kind, runId, rows, onRefresh }: {
           </div> : <p>{run.state === 'failed' || run.state === 'success'
             ? 'Aucun résultat de réconciliation pour cette exécution.'
             : 'Le résultat de la réconciliation apparaîtra après le contrôle Gold.'}</p>}
+          {rejected > 0 && <p>{number.format(rejected)} transaction(s) rejetée(s) par Silver et conservée(s) à part avec leur motif.</p>}
           {mismatch?.diagnosis?.id === 'R7' && <ul className="studio-differences">{mismatch.diagnosis.examples.map(item =>
-            <li key={item.date}><time dateTime={item.date}>{item.date}</time><strong>{amount.format(item.difference)}</strong></li>)}</ul>}
+            <li key={item.date ?? ''}><time dateTime={item.date ?? undefined}>{gapDate(item)}</time><strong>{amount.format(gapDetails(item).value)}</strong></li>)}</ul>}
           {run.reports.length > 0 && <ul className="studio-reports">{run.reports.map(report =>
             <li key={report}><a href={`${endpoint}/reports/${report}`} download>
               {reports[report]} <span>↓ CSV</span>

@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from src.agents.persistence import load_agent_analysis, save_agent_analysis
 from src.agents.workflow import run_agents
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.api.auth import Operator, User, allow, record_launch
 from src.collector.airflow_events import run_record_path
 from src.llm_agent.diagnosis import DiagnosisUnavailable
 from src.llm_agent.schema_assistant import plan_duplicate_repair, plan_schema_repair
@@ -84,7 +85,7 @@ def load_incident_record(incidents: Path, dag_id: str, run_id: str, task_id: str
     return record
 
 
-@router.post("/incidents/agent")
+@router.post("/incidents/agent", dependencies=[Depends(allow("operator", "manager"))])
 def analyze_incident(request: AgentAnalysis) -> dict:
     try:
         if request.repair_kind == "deduplicate":
@@ -100,7 +101,7 @@ def analyze_incident(request: AgentAnalysis) -> dict:
         raise HTTPException(503, str(exc)) from exc
 
 
-@router.post("/incidents/agents")
+@router.post("/incidents/agents", dependencies=[Depends(allow("operator", "manager"))])
 def analyze_incident_with_agents(request: AgentsAnalysis) -> dict:
     """Run the proposal-only Diagnosis/Supervisor/Recovery workflow."""
     try:
@@ -152,8 +153,9 @@ def get_incident_agent_analysis(
         raise HTTPException(404, "Analyse agents introuvable.") from exc
 
 
-def launch(kind: RunKind, request_id: UUID, conf: dict) -> dict:
+def launch(kind: RunKind, request_id: UUID, conf: dict, user: User) -> dict:
     run_id = imported_run_id(request_id) if conf.get("validation_scenario") == IMPORTED_SCENARIO else f"prevyn_{kind}_{request_id.hex}"
+    record_launch(run_id, kind, user)
     try:
         submit_run(ROOT, DAGS[kind], run_id, conf)
     except AirflowUnavailable as exc:
@@ -166,8 +168,8 @@ def imported_run_id(request_id: UUID) -> str:
 
 
 @router.post("/closings", status_code=202)
-def launch_closing(request: ClosingLaunch) -> dict:
-    return launch("closing", request.request_id, {"validation_scenario": request.scenario})
+def launch_closing(request: ClosingLaunch, user: Operator) -> dict:
+    return launch("closing", request.request_id, {"validation_scenario": request.scenario}, user)
 
 
 async def read_import(request: Request) -> bytes:
@@ -182,7 +184,7 @@ async def read_import(request: Request) -> bytes:
 
 
 @router.post("/closings/import/preview")
-async def preview_import(request: Request) -> dict:
+async def preview_import(request: Request, user: Operator) -> dict:
     contents = await read_import(request)
     try:
         return await run_in_threadpool(validate_csv, contents)
@@ -191,17 +193,17 @@ async def preview_import(request: Request) -> dict:
 
 
 @router.post("/closings/import/{request_id}", status_code=202)
-async def launch_import(request_id: UUID, request: Request) -> dict:
+async def launch_import(request_id: UUID, request: Request, user: Operator) -> dict:
     contents = await read_import(request)
     try:
         await run_in_threadpool(store_import, imported_run_id(request_id), contents)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return await run_in_threadpool(launch, "closing", request_id, {"validation_scenario": IMPORTED_SCENARIO})
+    return await run_in_threadpool(launch, "closing", request_id, {"validation_scenario": IMPORTED_SCENARIO}, user)
 
 
 @router.post("/sandboxes", status_code=202)
-def launch_sandbox(request: SandboxLaunch) -> dict:
+def launch_sandbox(request: SandboxLaunch, user: Operator) -> dict:
     try:
         args = (ROOT / "data" / "incidents", request.source_run_id, request.confirm_mapping, request.source_column)
         if request.repair_kind == "rename":
@@ -216,7 +218,7 @@ def launch_sandbox(request: SandboxLaunch) -> dict:
         "confirm_mapping": True,
         "source_column": column,
         **({"repair_kind": request.repair_kind} if request.repair_kind == "deduplicate" else {}),
-    })
+    }, user)
 
 
 @router.get("/sandboxes/active")
@@ -272,6 +274,7 @@ def operation(kind: RunKind, run_id: str) -> dict:
         reconciliation = {
             "days": len(rows),
             "non_reconciled": sum(row["is_reconciled"].lower() != "true" for row in rows),
+            "rejected": sum(int(row.get("rejected_count") or 0) for row in rows),
         }
     conf = run.get("conf") or {}
     return {

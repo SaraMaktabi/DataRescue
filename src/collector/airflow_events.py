@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from traceback import TracebackException
 
 from src.pipeline.validation import validation_case
+from src.rules.memory import memory_evidence
 
 INCIDENTS_DIR = Path(__file__).resolve().parents[2] / "data" / "incidents"
 log = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
             "message": str(error)[:4000],
             "traceback_excerpt": trace[-6000:] if trace else None,
         }
-        evidence = getattr(error, "diagnostic_evidence", None)
+        evidence = getattr(error, "diagnostic_evidence", None) or memory_evidence(error)
         if evidence is not None:
             details["evidence"] = evidence
 

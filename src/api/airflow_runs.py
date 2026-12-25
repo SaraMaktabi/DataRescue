@@ -21,9 +21,7 @@ from src.pipeline.silver.sandbox import (
     SandboxValidation,
     amount_candidates,
 )
-from src.rules.duplicates import diagnose_duplicates
-from src.rules.reconciliation import diagnose_reconciliation
-from src.rules.schema_diagnosis import diagnose_schema
+from src.rules.router import classify_incident
 
 log = logging.getLogger(__name__)
 AwareDatetimeAdapter = TypeAdapter(AwareDatetime)
@@ -106,22 +104,15 @@ def list_runs(predictions_dir: Path, incidents_dir: Path) -> list[dict]:
         timestamps = [value for value in (prediction.scored_at if prediction else None,
                                           result.collected_at if result else None) if value is not None]
         evidence = result.error.evidence if result and result.status == "failed" and result.error else None
-        diagnosis = diagnose_reconciliation(evidence) or diagnose_schema(evidence) or diagnose_duplicates(evidence)
-        if isinstance(evidence, dict) and evidence.get("error_code") == "simulated_memory_pressure":
+        diagnosis = classify_incident({"error": {"evidence": evidence}})["diagnosis"]
+        if diagnosis and diagnosis["id"] == "R4" and isinstance(evidence, dict):
             try:
                 observed = AwareDatetimeAdapter.validate_python(evidence.get("observed_at"))
             except ValidationError:
                 observed = None
             memory = prediction.memory if prediction else None
             lead = (observed - prediction.scored_at).total_seconds() if observed and prediction and memory and memory.get("alert") else None
-            diagnosis = {
-                "id": "MEM", "label": "Pression mémoire simulée",
-                "probable_cause": "Le pic simulé dépasse le budget mémoire configuré pour Silver.",
-                "proposed_action": "Revoir le budget mémoire ou fractionner la charge avant de relancer.",
-                "validation": "Comparer le budget et la charge, puis vérifier le résultat du prochain run.",
-                "peak_mb": evidence.get("peak_mb"), "budget_mb": evidence.get("budget_mb"),
-                "lead_seconds": lead if lead is not None and lead >= 0 else None,
-            }
+            diagnosis["lead_seconds"] = lead if lead is not None and lead >= 0 else None
         if diagnosis is None and SOURCES.get(dag_id) == "pipeline" and result and result.status == "failed" and result.error:
             diagnosis = {
                 "id": "UNKNOWN", "label": "Incident non couvert par les règles",

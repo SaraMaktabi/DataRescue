@@ -3,9 +3,10 @@ import { date, executionKey, incidentHref, number, sourceNames, type Execution }
 import { inboxItems, incidentTitle, isTestIncident, loadActiveSandboxes, type ActiveSandbox, type InboxFilter } from './incidentWorkflow'
 import './incident-inbox.css'
 
-const filters = { todo: 'À traiter', active: 'En cours', done: 'Résolus' }
+const filters = { todo: 'À traiter', active: 'En cours', done: 'Clos' }
 const ruleHints: Record<string, string> = {
-  R1: 'Règle R1 · schéma', DUP: 'Règle doublons', MEM: 'Règle mémoire', R7: 'Règle R7 · réconciliation, escalade obligatoire',
+  R1: 'Règle R1 · schéma', DUP: 'Règle doublons', R3: 'Règle R3 · fichier source',
+  R4: 'Règle R4 · mémoire', R6: 'Règle R6 · montants manquants', R7: 'Règle R7 · réconciliation, escalade obligatoire',
   UNKNOWN: 'Aucune règle applicable · agent LLM',
 }
 
@@ -65,7 +66,7 @@ export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; 
           <a className="text-link" href={incidentHref(row)}>{incidentTitle(row)}</a>
           <small>{isTestIncident(row) ? <span className="inbox-test">Test</span> : sourceNames[row.source]}
             {at && <> · <time dateTime={at}>{date.format(new Date(at))}</time></>}</small>
-          {row.assignee && <span className="incident-owner" title="Responsable">{row.assignee}</span>}
+          {row.assignee && <span className="incident-owner" title="Personne en charge">{row.assignee}</span>}
         </div>
         <span className={`inbox-status inbox-status-${group}`}>{status}</span>
         <a className="button button-secondary inbox-action" href={href}>{action} <span aria-hidden="true">→</span></a>

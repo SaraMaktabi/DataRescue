@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Query
 
+from src.api import auth
 from src.lineage.graph import build_lineage_graph, get_downstream, get_upstream
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +115,53 @@ def note_events(path: Path) -> list[dict]:
     } for row in rows]
 
 
+DECISION_EVENTS = {
+    "resolved": ("completed", "Incident résolu"),
+    "rejected": ("refused", "Incident rejeté"),
+    "reopened": ("info", "Incident rouvert"),
+}
+
+
+def decision_events(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path)) as database:
+        database.row_factory = sqlite3.Row
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").fetchone():
+            return []
+        rows = database.execute("SELECT * FROM decisions").fetchall()
+    return [{
+        "id": f"decision:{row['id']}",
+        "at": row["created_at"],
+        "kind": "human",
+        "decision": DECISION_EVENTS[row["outcome"]][0],
+        "title": DECISION_EVENTS[row["outcome"]][1],
+        "detail": f"Par {row['author']} · {row['reason']}",
+        "run": {"dag_id": row["dag_id"], "run_id": row["run_id"], "task_id": row["task_id"]},
+        "trace": {"décision": row["outcome"], "auteur": row["author"], "motif": row["reason"]},
+    } for row in rows]
+
+
+LAUNCH_TITLES = {"closing": "Clôture lancée", "sandbox": "Test en bac à sable lancé"}
+
+
+def account_events() -> list[dict]:
+    """Lancements et gestion des comptes, avec la personne connectée."""
+    if not auth.AUTH_DB.is_file():
+        return []
+    with closing(auth.open_accounts()) as database:
+        changes = database.execute("SELECT * FROM account_events").fetchall()
+    return [{
+        "id": f"launch:{run_id}", "at": row["created_at"], "kind": "human", "decision": "info",
+        "title": LAUNCH_TITLES.get(row["kind"], "Exécution lancée"), "detail": f"Par {row['name']}",
+        "run": {"dag_id": None, "run_id": run_id, "task_id": None}, "trace": {"lancé_par": row["name"]},
+    } for run_id, row in auth.launches().items()] + [{
+        "id": f"account:{row['id']}", "at": row["created_at"], "kind": "human", "decision": "info",
+        "title": "Gestion des comptes", "detail": f"{row['action']} · par {row['author']}",
+        "run": None, "trace": {"auteur": row["author"], "action": row["action"]},
+    } for row in changes]
+
+
 def simulation_events(paths: dict[str, Path]) -> list[dict]:
     events = []
     for kind, path in paths.items():
@@ -145,6 +193,9 @@ def simulation_events(paths: dict[str, Path]) -> list[dict]:
 @router.get("/audit")
 def audit() -> dict:
     """Décisions enregistrées hors des exécutions Airflow : agent LLM, notes, mesures confirmées."""
-    events = agent_events(AGENT_ANALYSES_DIR) + note_events(WORKSPACE_DB) + simulation_events(SIMULATION_DBS)
+    events = [
+        *agent_events(AGENT_ANALYSES_DIR), *note_events(WORKSPACE_DB), *decision_events(WORKSPACE_DB),
+        *simulation_events(SIMULATION_DBS), *account_events(),
+    ]
     events.sort(key=lambda event: event["at"], reverse=True)
     return {"events": events}

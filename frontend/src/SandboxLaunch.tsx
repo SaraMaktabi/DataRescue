@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import { airflowPost, operationHref } from './airflow'
+import { useRights } from './auth'
 
 export default function SandboxLaunch({ sourceRunId, candidates, suggestions, onLaunched, deduplicate = false }: {
   sourceRunId: string; candidates: string[]; suggestions: string[]; onLaunched?: (runId: string) => void; deduplicate?: boolean
 }) {
+  const { operate } = useRights()
   const requestId = useRef<string>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -26,6 +28,8 @@ export default function SandboxLaunch({ sourceRunId, candidates, suggestions, on
       setPending(false)
     }
   }
+
+  if (!operate) return <p className="role-note">Un opérateur ou un responsable peut lancer ce test.</p>
 
   return <div className="sandbox-launch">
     {!deduplicate && <label>Colonne à renommer en <code>amount</code>

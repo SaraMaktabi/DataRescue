@@ -6,10 +6,34 @@ r1:
   proposed_action: "Vérifier le contrat de la source et faire confirmer la correspondance avant de corriger le nom de colonne."
   validation: "Sur une copie des données, vérifier que toutes les colonnes attendues sont présentes et que leur type est compatible avec Silver."
 
+r3:
+  id: R3
+  label: Fichier source indisponible
+  error_code: source_unavailable
+  probable_cause: "Le fichier source est absent ou ne contient aucune transaction."
+  proposed_action: "Attendre ou redemander le fichier à l’équipe source, puis relancer la clôture."
+  validation: "Vérifier que le fichier est présent et contient au moins une transaction avant la relance."
+
+r4:
+  id: R4
+  label: Mémoire
+  error_code: out_of_memory
+  probable_cause: "La tâche a dépassé la mémoire disponible."
+  proposed_action: "Augmenter la mémoire ou le nombre de partitions, ou fractionner la charge avant de relancer."
+  validation: "Comparer la mémoire disponible et la charge, puis vérifier le résultat du prochain run."
+
+r6:
+  id: R6
+  label: Montants manquants
+  error_code: unreadable_amounts
+  probable_cause: "Une part anormale des montants est vide ou illisible. L’extraction source est probablement défaillante."
+  proposed_action: "Faire vérifier l’extraction par l’équipe source et demander un fichier complet avant de relancer."
+  validation: "Vérifier sur le nouveau fichier que le taux de montants manquants est sous le seuil."
+
 r7:
   id: R7
   label: Réconciliation
   error_code: reconciliation_mismatch
-  probable_cause: "Les totaux des débits et des crédits diffèrent pour au moins une journée."
+  probable_cause: "Pour au moins une journée, Gold ne correspond pas au fichier source, ou les débits et crédits d’un fichier en partie double diffèrent."
   proposed_action: "Escalader l’écart pour revue humaine et vérifier les transactions et jointures en amont."
   validation: "Corriger l’écart sur une copie et relancer le contrôle jusqu’à ce que toutes les journées soient réconciliées."

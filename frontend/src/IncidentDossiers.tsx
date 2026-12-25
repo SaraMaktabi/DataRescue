@@ -1,12 +1,12 @@
 import {
-  amount, date, decisionLabel, executionKey, executionsHref, incidentHref, number,
+  amount, date, decisionLabel, decisionLabels, executionKey, executionsHref, gapDate, gapDetails, incidentHref, number,
   operationHref, operationKind, recoveryLabels, score, sourceNames, taskNames,
   type Execution,
 } from './airflow'
 import { incidentAction, incidentTitle, incidentWorkflow, isTestIncident } from './incidentWorkflow'
 import IncidentAgent from './IncidentAgent'
 import ImpactGraph from './ImpactGraph'
-import { HandoffPanel, TeamPanel } from './IncidentWorkspace'
+import { DecisionPanel, HandoffPanel, TeamPanel } from './IncidentWorkspace'
 import MemoryForecast from './MemoryForecast'
 import './incident-dossiers.css'
 
@@ -65,6 +65,10 @@ function buildDossier(origin: Execution, rows: Execution[]) {
       at: row.result.ended_at ?? row.result.collected_at, tone: success ? 'success' : 'alert', row,
     })
   }
+  if (origin.decision) events.push({
+    title: `Incident ${decisionLabels[origin.decision.outcome].toLowerCase()} par ${origin.decision.author}`,
+    detail: origin.decision.reason, at: origin.decision.created_at, tone: 'success',
+  })
   events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   return { prediction, evidence, recovery, reconciliation, stage, tone, events }
 }
@@ -78,6 +82,7 @@ function exportDossier(origin: Execution, dossier: ReturnType<typeof buildDossie
     correctif_valide: dossier.evidence ?? null,
     approbation: dossier.recovery ?? null,
     reconciliation: dossier.reconciliation,
+    decision_finale: origin.decision ?? null,
     statut: dossier.stage,
     chronologie: dossier.events.map(({ title, detail, at, row }) => ({ title, detail, at, run_id: row?.run_id })),
   }
@@ -108,12 +113,14 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
   const kind = operationKind(origin.source)
   const action = incidentAction(origin, rows)
   const incident = { dag_id: origin.dag_id, run_id: origin.run_id, task_id: origin.task_id }
-  const canAnalyze = (diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' &&
+  const closed = origin.decision ?? null
+  const recovering = recovery?.status === 'approved' || recovery?.status === 'submitted' || recovery?.status === 'prepared'
+  const canAnalyze = !closed && (diagnosis.id === 'R1' || diagnosis.id === 'DUP') && origin.source === 'pipeline' &&
     origin.task_id === 'silver_clean' &&
     (origin.validation_scenario === 'imported_csv' || origin.validation_scenario === 'missing_amount')
-  const unknownIncident = diagnosis.id === 'UNKNOWN' && origin.source === 'pipeline' && origin.result?.status === 'failed'
+  const unknownIncident = !closed && diagnosis.id === 'UNKNOWN' && origin.source === 'pipeline' && origin.result?.status === 'failed'
   const conflict = diagnosis.id === 'DUP' && diagnosis.conflicting_ids > 0
-  const actionSection = reconciliation || conflict ? 'recovery-decision' : canAnalyze && !recovery && !evidence ? 'repair-options'
+  const actionSection = closed ? 'final-decision' : reconciliation || conflict ? 'recovery-decision' : canAnalyze && !recovery && !evidence ? 'repair-options'
     : action.href === incidentHref(origin) ? 'technical-record' : null
 
   return <div className="dossier-layout">
@@ -139,14 +146,14 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
         <h2>{incidentTitle(origin)}</h2>
         <p>{diagnosis.probable_cause}</p>
         <div className="dossier-action">
-          <div><span>Prochaine action</span>
-            <p>{reconciliation ? 'Vérifie les écarts de totaux qui bloquent la clôture.'
+          <div><span>{closed ? 'Décision finale' : 'Prochaine action'}</span>
+            <p>{closed ? closed.reason : reconciliation ? 'Vérifie les écarts de totaux qui bloquent la clôture.'
               : recovery?.status === 'completed' ? 'Les rapports Gold sont disponibles.'
               : evidence ? 'Les résultats du test restent consultables dans le dossier.'
               : diagnosis.proposed_action}</p>
           </div>
           {actionSection ? <button type="button" className="button" onClick={() => showSection(actionSection)}>
-            {actionSection === 'repair-options' ? 'Vérifier le correctif' : action.action} <span aria-hidden="true">↓</span>
+            {closed ? 'Voir la décision' : actionSection === 'repair-options' ? 'Vérifier le correctif' : action.action} <span aria-hidden="true">↓</span>
           </button> : <a className="button" href={action.href}>{action.action} <span aria-hidden="true">→</span></a>}
         </div>
       </header>
@@ -173,7 +180,7 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           <span className="dossier-decision-icon" aria-hidden="true">{reconciliation?.id === 'R7' ? '!' : recovery?.status === 'completed' ? '✓' : '…'}</span>
           <div>
             <h3>{reconciliation?.id === 'R7' ? 'Reprise bloquée : écart de totaux' : recovery?.status === 'completed' ? 'Totaux équilibrés, clôture terminée' : 'Contrôle des totaux et reprise'}</h3>
-            <p>{reconciliation?.id === 'R7' ? 'Aucune relance n’est possible tant que débits et crédits diffèrent. Une revue humaine est obligatoire.'
+            <p>{reconciliation?.id === 'R7' ? 'Aucune relance n’est possible tant que les totaux ne concordent pas. Une revue humaine est obligatoire.'
               : recovery?.status === 'completed' ? 'La reprise a publié les rapports Gold.' : recovery ? recoveryLabels[recovery.status] : ''}</p>
           </div>
         </header>
@@ -184,15 +191,17 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           {recovery && <div><dt>Le</dt><dd>{date.format(new Date(recovery.approved_at))}</dd></div>}
         </dl>
         {reconciliation?.id === 'R7' && reconciliation.examples.length > 0 && <ul className="dossier-differences">
-          {reconciliation.examples.map(item => <li key={item.date}>
-            <time dateTime={item.date}>{item.date}</time>
-            <span>Débits {amount.format(item.total_debits)} · Crédits {amount.format(item.total_credits)}</span>
-            <strong>{amount.format(item.difference)}</strong>
+          {reconciliation.examples.map(item => <li key={item.date ?? ''}>
+            <time dateTime={item.date ?? undefined}>{gapDate(item)}</time>
+            <span>{gapDetails(item).detail}</span>
+            <strong>{amount.format(gapDetails(item).value)}</strong>
           </li>)}</ul>}
         {recovery && recovery.status !== 'approved' && <a className="text-link" href={operationHref('recovery', recovery.run_id)}>
           Voir la reprise et ses rapports →
         </a>}
       </section>}
+      {(closed || recovery?.status !== 'completed') && <DecisionPanel key={`decision-${executionKey(origin)}`}
+        incident={incident} decision={closed} recovering={recovering} onRefresh={onRefresh} />}
       <HandoffPanel key={`handoff-${executionKey(origin)}`} incident={incident} />
       <TeamPanel key={`team-${executionKey(origin)}`} incident={incident} onRefresh={onRefresh} />
       <details className="panel dossier-section dossier-technical" id="technical-record" tabIndex={-1}>

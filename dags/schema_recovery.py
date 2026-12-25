@@ -18,15 +18,19 @@ from src.pipeline.closing_tasks import (
 from src.collector.airflow_events import INCIDENTS_DIR, collect_failure, collect_success
 from src.pipeline.recovery import APPROVALS_DB, COMPLETION_TASK, PREPARE_TASK, RECOVERY_DAG_ID, require_recovery_approval
 from src.pipeline.silver.sandbox import ORIGINAL_COLUMN, apply_repair, repair_source
-from src.pipeline.validation import RECOVERY_SCENARIO, pipeline_delta, transaction_table
+from src.pipeline.validation import (
+    DOUBLE_ENTRY_CASES, RECOVERY_SCENARIO, pipeline_delta, rejected_table, transaction_table,
+)
 from src.rules.reconciliation import RECOVERY_GATE_TASK, RECONCILIATION_TASK, check_recovery_allowed, require_balanced
 
 
 def prepare_recovery(**context) -> dict:
     from delta.tables import DeltaTable
 
-    from src.pipeline.gold.aggregate import build_reconciliation_check, summarize_reconciliation
-    from src.pipeline.silver.transform import clean_transactions
+    from src.pipeline.gold.aggregate import (
+        build_daily_account_summary, build_reconciliation_check, summarize_reconciliation,
+    )
+    from src.pipeline.silver.transform import clean_transactions, rejected_transactions
     from src.pipeline.spark_session import get_spark
 
     approval = require_recovery_approval(APPROVALS_DB, INCIDENTS_DIR, context["run_id"])
@@ -48,7 +52,10 @@ def prepare_recovery(**context) -> dict:
         if candidate.count() != evidence.validated_rows:
             raise ValueError("Le nettoyage ne reproduit pas le résultat validé en bac à sable.")
 
-        reconciliation = build_reconciliation_check(candidate).cache()
+        reconciliation = build_reconciliation_check(
+            repaired, rejected_transactions(repaired), build_daily_account_summary(candidate),
+            double_entry=evidence.source_scenario in DOUBLE_ENTRY_CASES,
+        ).cache()
         require_balanced(summarize_reconciliation(reconciliation))
 
         bronze.write.format("delta").mode("overwrite").save(backup)
@@ -56,13 +63,14 @@ def prepare_recovery(**context) -> dict:
         if spark.read.format("delta").option("versionAsOf", backup_version).load(backup).count() != evidence.input_rows:
             raise ValueError("La sauvegarde Bronze est incomplète.")
         return {"backup_version": backup_version, "validated_rows": evidence.validated_rows,
-                "source_column": evidence.source_column, "repair_kind": evidence.repair_kind}
+                "source_column": evidence.source_column, "repair_kind": evidence.repair_kind,
+                "source_scenario": evidence.source_scenario}
     finally:
         spark.stop()
 
 
 def restart_silver(**context) -> dict:
-    from src.pipeline.silver.transform import clean_transactions
+    from src.pipeline.silver.transform import save_silver
     from src.pipeline.spark_session import get_spark
 
     backup = context["ti"].xcom_pull(task_ids=PREPARE_TASK)
@@ -70,17 +78,19 @@ def restart_silver(**context) -> dict:
         raise ValueError("La reprise Silver exige la réconciliation R7 et une sauvegarde validée.")
 
     source = str(pipeline_delta(context, "backup", "bronze", "transactions"))
-    destination = str(transaction_table(context, "silver"))
+    destination = transaction_table(context, "silver")
     spark = get_spark("DAG-Recovery-Silver")
     try:
         bronze = spark.read.format("delta").option("versionAsOf", backup["backup_version"]).load(source)
         source_column = backup.get("source_column", ORIGINAL_COLUMN)
-        silver = clean_transactions(apply_repair(bronze, backup.get("repair_kind", "rename"), source_column)).cache()
-        count = silver.count()
-        if count != backup["validated_rows"]:
+        repaired = apply_repair(bronze, backup.get("repair_kind", "rename"), source_column)
+        # R7 compare Gold à la source corrigée, conservée avec la reprise.
+        corrected = str(transaction_table(context, "bronze"))
+        repaired.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(corrected)
+        counts = save_silver(spark.read.format("delta").load(corrected), destination, rejected_table(context))
+        if counts["silver_count"] != backup["validated_rows"]:
             raise ValueError("La reprise Silver diffère du résultat validé en bac à sable.")
-        silver.write.format("delta").mode("overwrite").save(destination)
-        return {"silver_count": count}
+        return counts
     finally:
         spark.stop()
 

@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 export const sourceNames = {
   pipeline: 'Clôture bancaire', sandbox: 'Bac à sable', recovery: 'Reprise ciblée', demo: 'Démonstration',
 }
@@ -13,6 +14,11 @@ export type Recovery = {
   approved_at: string
   status: 'approved' | 'submitted' | 'prepared' | 'completed' | 'refused' | 'failed'
   backup_created: boolean
+}
+
+export type DailyGap = {
+  date: string | null; total_debits: number; total_credits: number; difference: number
+  lost_transactions?: number; lost_amount?: number
 }
 
 export type Diagnosis = {
@@ -32,7 +38,15 @@ export type Diagnosis = {
   duplicate_ids: number
   conflicting_ids: number
 } | {
-  id: 'MEM'
+  id: 'R3'
+  reason: 'missing' | 'empty'
+  source: string
+} | {
+  id: 'R6'
+  rows: number
+  unreadable: number
+} | {
+  id: 'R4'
   peak_mb: number | null
   budget_mb: number | null
   lead_seconds: number | null
@@ -40,7 +54,7 @@ export type Diagnosis = {
   id: 'R7'
   days: number
   non_reconciled: number
-  examples: { date: string; total_debits: number; total_credits: number; difference: number }[]
+  examples: DailyGap[]
   recovery_allowed: false
   escalation: 'human_review_required'
 } | {
@@ -50,6 +64,11 @@ export type Diagnosis = {
   proposed_action: string
   validation: string
 })
+
+export type IncidentDecision = {
+  outcome: 'resolved' | 'rejected'; author: string; reason: string; created_at: string
+}
+export const decisionLabels: Record<IncidentDecision['outcome'], string> = { resolved: 'Résolu', rejected: 'Rejeté' }
 
 export type Execution = {
   dag_id: string
@@ -92,6 +111,8 @@ export type Execution = {
   diagnosis: Diagnosis | null
   recovery?: Recovery | null
   assignee?: string | null
+  decision?: IncidentDecision | null
+  launched_by?: string | null
 }
 
 export const taskNames: Record<string, string> = {
@@ -141,6 +162,15 @@ export const score = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, 
 export const amount = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const number = new Intl.NumberFormat('fr-FR')
 
+export const gapDate = (gap: DailyGap) => gap.date?.split('-').reverse().join('/') ?? 'Sans date'
+
+/** Une perte entre la source et Gold prime sur l’écart débits/crédits. */
+export function gapDetails(gap: DailyGap) {
+  return gap.lost_transactions || gap.lost_amount
+    ? { detail: `${number.format(gap.lost_transactions ?? 0)} transaction(s) absente(s) de Gold`, value: gap.lost_amount ?? 0 }
+    : { detail: `Débits ${amount.format(gap.total_debits)} · Crédits ${amount.format(gap.total_credits)}`, value: gap.difference }
+}
+
 export function executionKey(row: Execution) {
   return JSON.stringify([row.dag_id, row.run_id, row.task_id])
 }
@@ -162,7 +192,7 @@ export function operationKind(source: Source): RunKind | null {
 }
 
 export async function loadExecutions(signal: AbortSignal): Promise<Execution[]> {
-  const response = await fetch('/api/airflow/executions', { signal })
+  const response = await apiFetch('/api/airflow/executions', { signal })
   if (!response.ok) throw new Error('Airflow indisponible.')
   const data: { executions: Execution[] } = await response.json()
   // Predictions can arrive before Airflow has collected the result and its log link.
@@ -170,7 +200,7 @@ export async function loadExecutions(signal: AbortSignal): Promise<Execution[]> 
 }
 
 export async function airflowPost<T = { run_id: string }>(path: string, body: object): Promise<T> {
-  const response = await fetch(`/api/airflow/${path}`, {
+  const response = await apiFetch(`/api/airflow/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -198,9 +228,11 @@ export function recordedAt(row: Execution) {
 
 export function approvalCandidates(rows: Execution[]) {
   const seen = new Set<string>()
+  const closed = new Set(rows.filter(row => row.source === 'pipeline' && row.decision).map(row => row.run_id))
   return rows.filter(row => {
     const validation = row.result?.sandbox_validation
-    if (row.source !== 'sandbox' || !validation || row.result?.status !== 'success' || row.recovery) return false
+    if (row.source !== 'sandbox' || !validation || row.result?.status !== 'success' || row.recovery
+      || closed.has(validation.source_run_id)) return false
     const key = JSON.stringify([validation.source_run_id, validation.bronze_version])
     if (seen.has(key)) return false
     seen.add(key)

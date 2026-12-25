@@ -62,6 +62,8 @@ def build_lineage_graph() -> nx.DiGraph:
         ("silver.transactions", "gold.daily_account_summary"),
         ("silver.transactions", "gold.daily_merchant_summary"),
         ("silver.transactions", "gold.reconciliation_check"),
+        # R7 compare Gold au fichier ingéré
+        ("bronze.transactions", "gold.reconciliation_check"),
         # Gold -> Reports
         ("gold.daily_account_summary", "reports.daily_account_summary"),
         ("gold.daily_merchant_summary", "reports.daily_merchant_summary"),

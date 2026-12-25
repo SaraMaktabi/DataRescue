@@ -4,13 +4,14 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, StringConstraints
 
 from src.api.airflow_runs import RunKey, collected_runs
+from src.api.auth import Manager, Operator, team_members
 from src.llm_agent.handoff import Fact, select_facts
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,8 +27,13 @@ class Assignment(RunKey):
 
 class Note(RunKey):
     note_id: UUID
-    author: Name
     body: NoteText
+
+
+class Decision(RunKey):
+    decision_id: UUID
+    outcome: Literal["resolved", "rejected", "reopened"]
+    reason: NoteText
 
 
 def incident_record(ref: RunKey) -> tuple[dict, list[dict]]:
@@ -36,6 +42,7 @@ def incident_record(ref: RunKey) -> tuple[dict, list[dict]]:
                    (row["dag_id"], row["run_id"], row["task_id"]) == ref.key()), None)
     if origin is None:
         raise HTTPException(404, "Dossier d’incident introuvable.")
+    attach_decisions([origin])
     return origin, rows
 
 
@@ -52,6 +59,11 @@ def open_workspace() -> sqlite3.Connection:
                 dag_id TEXT NOT NULL, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
                 id TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL,
                 PRIMARY KEY (dag_id, run_id, task_id, id)
+            );
+            CREATE TABLE IF NOT EXISTS decisions (
+                dag_id TEXT NOT NULL, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                id TEXT NOT NULL, outcome TEXT NOT NULL, author TEXT NOT NULL, reason TEXT NOT NULL,
+                created_at TEXT NOT NULL, PRIMARY KEY (dag_id, run_id, task_id, id)
             );
         """)
     except sqlite3.Error:
@@ -70,9 +82,39 @@ def assigned_incidents() -> dict:
         }
 
 
+def attach_decisions(rows: list[dict]) -> None:
+    """Ajoute à chaque incident clos sa décision finale, ou None s'il est ouvert."""
+    latest = {}
+    if WORKSPACE_DB.is_file():
+        with closing(open_workspace()) as database:
+            for row in database.execute("SELECT * FROM decisions ORDER BY rowid"):
+                latest[row["dag_id"], row["run_id"], row["task_id"]] = {
+                    key: row[key] for key in ("outcome", "author", "reason", "created_at")
+                }
+    for row in rows:
+        if not row["diagnosis"]:
+            continue
+        decision = latest.get((row["dag_id"], row["run_id"], row["task_id"]))
+        failed_at = (row.get("result") or {}).get("collected_at")
+        if decision and (decision["outcome"] == "reopened" or (
+            # La tâche a échoué de nouveau depuis : la décision ne porte plus sur cet échec.
+            failed_at and datetime.fromisoformat(failed_at) > datetime.fromisoformat(decision["created_at"])
+        )):
+            decision = None
+        row["decision"] = decision
+
+
+def recovery_in_progress(origin: dict, rows: list[dict]) -> bool:
+    return any(
+        (row.get("recovery") or {}).get("status") in ("approved", "submitted", "prepared")
+        and ((row["result"] or {}).get("sandbox_validation") or {}).get("source_run_id") == origin["run_id"]
+        for row in rows
+    )
+
+
 def read_workspace(ref: RunKey) -> dict:
     if not WORKSPACE_DB.is_file():
-        return {"assignee": None, "notes": []}
+        return {"assignee": None, "notes": [], "team": team_members()}
     with closing(open_workspace()) as database, database:
         assignment = database.execute(
             "SELECT assignee FROM assignments WHERE dag_id = ? AND run_id = ? AND task_id = ?", ref.key(),
@@ -81,7 +123,8 @@ def read_workspace(ref: RunKey) -> dict:
             SELECT id, author, body, created_at FROM notes WHERE dag_id = ? AND run_id = ? AND task_id = ?
             ORDER BY created_at DESC, id DESC
         """, ref.key())
-        return {"assignee": assignment["assignee"] if assignment else None, "notes": [dict(row) for row in notes]}
+        return {"assignee": assignment["assignee"] if assignment else None, "notes": [dict(row) for row in notes],
+                "team": team_members()}
 
 
 @router.post("/workspace")
@@ -91,8 +134,10 @@ def workspace(ref: RunKey) -> dict:
 
 
 @router.post("/assignment")
-def assign(ref: Assignment) -> dict:
+def assign(ref: Assignment, user: Operator) -> dict:
     incident_record(ref)
+    if ref.assignee is not None and ref.assignee not in team_members():
+        raise HTTPException(422, "Choisis une personne qui a un compte actif.")
     with closing(open_workspace()) as database, database:
         if ref.assignee is None:
             database.execute("DELETE FROM assignments WHERE dag_id = ? AND run_id = ? AND task_id = ?", ref.key())
@@ -105,14 +150,38 @@ def assign(ref: Assignment) -> dict:
 
 
 @router.post("/notes")
-def add_note(ref: Note) -> dict:
+def add_note(ref: Note, user: Operator) -> dict:
     incident_record(ref)
     with closing(open_workspace()) as database, database:
         database.execute("""
             INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (dag_id, run_id, task_id, id) DO NOTHING
-        """, (*ref.key(), str(ref.note_id), ref.author, ref.body, datetime.now(timezone.utc).isoformat()))
+        """, (*ref.key(), str(ref.note_id), user.name, ref.body, datetime.now(timezone.utc).isoformat()))
     return read_workspace(ref)
+
+
+@router.post("/decision")
+def decide(ref: Decision, user: Manager) -> dict:
+    """Clôt ou rouvre un incident. Chaque décision est conservée pour l'audit."""
+    origin, rows = incident_record(ref)
+    with closing(open_workspace()) as database, database:
+        known = database.execute(
+            "SELECT 1 FROM decisions WHERE dag_id = ? AND run_id = ? AND task_id = ? AND id = ?",
+            (*ref.key(), str(ref.decision_id)),
+        ).fetchone()
+        if not known:
+            if ref.outcome == "reopened" and not origin["decision"]:
+                raise HTTPException(409, "Cet incident est déjà ouvert.")
+            if ref.outcome != "reopened" and origin["decision"]:
+                raise HTTPException(409, "Cet incident est déjà clos. Rouvre-le pour changer la décision.")
+            if ref.outcome != "reopened" and recovery_in_progress(origin, rows):
+                raise HTTPException(409, "Une reprise est en cours. Attends son résultat avant de clore l’incident.")
+            database.execute("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+                *ref.key(), str(ref.decision_id), ref.outcome, user.name, ref.reason,
+                datetime.now(timezone.utc).isoformat(),
+            ))
+    attach_decisions([origin])
+    return {"decision": origin["decision"]}
 
 
 RECOVERY_HANDOFF = {
@@ -164,7 +233,7 @@ def handoff_facts(origin: dict, rows: list[dict]) -> tuple[dict[Fact, str], str,
         facts = {"reconciliation": f"Contrôle des totaux en échec ({reconciliation['non_reconciled']}"
                  f" sur {reconciliation['days']} journées en écart).", **facts}
         status = "Revue humaine requise"
-        next_step = "Faire examiner les écarts entre débits et crédits avant toute reprise."
+        next_step = "Faire examiner les écarts de réconciliation avant toute reprise."
     if validation:
         facts["validation"] = (
             f"Nombre de transactions contrôlées après correction sur une copie : {validation['validated_rows']} sur {validation['input_rows']}."
@@ -175,10 +244,13 @@ def handoff_facts(origin: dict, rows: list[dict]) -> tuple[dict[Fact, str], str,
         facts["observation"] = f"{len(diagnosis['missing_columns'])} colonne(s) requise(s) absente(s)."
     elif kind == "DUP":
         facts["observation"] = diagnosis["probable_cause"]
-    elif kind == "MEM":
+    elif kind == "R4" and origin["validation_scenario"] == "memory_pressure":
         facts["observation"] = "L’écart de budget mémoire a été observé dans un scénario simulé."
     if "observation" not in facts and "reconciliation" not in facts:
         facts["cause"] = diagnosis["probable_cause"]
+    if decision := origin.get("decision"):
+        status = "Incident résolu" if decision["outcome"] == "resolved" else "Incident rejeté"
+        next_step = f"Aucune action. Décision de {decision['author']} : {decision['reason']}"
     return facts, status, next_step
 
 

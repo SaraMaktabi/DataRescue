@@ -10,15 +10,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from src.api.admin import router as admin_router
 from src.api.airflow_operations import router as operations_router
 from src.api.airflow_recovery import AirflowUnavailable, submit_recovery
 from src.api.airflow_runs import collected_runs
+from src.api.auth import Manager, Operator, launches, protect, require_second_person, router as auth_router
 from src.api.governance import router as governance_router
-from src.api.incident_workspace import assigned_incidents, router as incident_router
+from src.api.incident_workspace import assigned_incidents, attach_decisions, router as incident_router
 from src.llm_agent.diagnosis import DiagnosisUnavailable, analyze
 from src.pipeline.recovery import (
     APPROVALS_DB, approve_recovery, check_repair_evidence, mark_recovery_submitted, read_sandbox_validation,
@@ -27,7 +29,9 @@ from src.pipeline.recovery import (
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "prediction"
 EXPERIMENT = DATA / "xgb_detection"
-app = FastAPI(title="DataRescue")
+app = FastAPI(title="DataRescue", dependencies=[Depends(protect)])
+app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(operations_router)
 app.include_router(incident_router)
 app.include_router(governance_router)
@@ -118,11 +122,10 @@ class RepairConfirmation(BaseModel):
 
 class RecoveryConfirmation(RepairConfirmation):
     sandbox_run_id: str = Field(min_length=1, max_length=250)
-    approved_by: str = Field(min_length=1, max_length=100)
 
 
 @app.post("/api/diagnostics/{run_id}/analysis")
-def analyze_failure(run_id: str) -> dict:
+def analyze_failure(run_id: str, user: Operator) -> dict:
     report, predictions = read_experiment()
     row = next((row for row in predictions if row["run_id"] == run_id and row["failed"] == "1"), None)
     if row is None:
@@ -150,7 +153,7 @@ def repair_events(path: Path, experiment_id: str) -> dict:
 
 
 @app.post("/api/repairs/{run_id}")
-def simulate_repair(run_id: str, confirmation: RepairConfirmation) -> dict:
+def simulate_repair(run_id: str, confirmation: RepairConfirmation, user: Manager) -> dict:
     report, predictions = read_experiment()
     if not any(row["run_id"] == run_id and row["failed"] == "1" for row in predictions):
         raise HTTPException(404, "Panne introuvable dans le test.")
@@ -164,6 +167,7 @@ def simulate_repair(run_id: str, confirmation: RepairConfirmation) -> dict:
     event = {
         **plan,
         "action": "memory_retry_simulation",
+        "confirmed_by": user.name,
         "confirmed_at": datetime.now(timezone.utc).isoformat(),
         "headroom_mb": headroom,
     }
@@ -192,7 +196,7 @@ def store_event(path: Path, experiment_id: str, run_id: str, event: dict) -> dic
 
 
 @app.post("/api/prevention/{run_id}")
-def confirm_prevention(run_id: str, confirmation: RepairConfirmation) -> dict:
+def confirm_prevention(run_id: str, confirmation: RepairConfirmation, user: Manager) -> dict:
     report, predictions = read_experiment()
     if not any(row["run_id"] == run_id and row["selected_alert"] == "1" for row in predictions):
         raise HTTPException(404, "Alerte introuvable dans le test.")
@@ -203,6 +207,7 @@ def confirm_prevention(run_id: str, confirmation: RepairConfirmation) -> dict:
     return store_event(DATA / "prevention_audit.sqlite", experiment_id, run_id, {
         **plan,
         "action": "preventive_memory_simulation",
+        "confirmed_by": user.name,
         "confirmed_at": datetime.now(timezone.utc).isoformat(),
     })
 
@@ -249,23 +254,33 @@ def dashboard() -> dict:
 @app.get("/api/airflow/executions")
 def airflow_executions() -> dict:
     rows = collected_runs(ROOT, APPROVALS_DB)
-    assignments = assigned_incidents()
+    assignments, launched = assigned_incidents(), launches()
     for row in rows:
+        if row["source"] == "sandbox":
+            row["launched_by"] = launched.get(row["run_id"], {}).get("name")
         if row["diagnosis"]:
             row["assignee"] = assignments.get((row["dag_id"], row["run_id"], row["task_id"]))
+    attach_decisions(rows)
     return {"executions": rows}
 
 
+def require_open_incident(source_run_id: str) -> None:
+    rows = [row for row in collected_runs(ROOT, APPROVALS_DB)
+            if row["source"] == "pipeline" and row["run_id"] == source_run_id and row["diagnosis"]]
+    attach_decisions(rows)
+    if any(row["decision"] for row in rows):
+        raise ValueError("Cet incident est clos. Rouvre-le avant d’approuver une reprise.")
+
+
 @app.post("/api/airflow/recoveries", status_code=202)
-def create_recovery(confirmation: RecoveryConfirmation) -> dict:
-    approved_by = confirmation.approved_by.strip()
-    if not approved_by:
-        raise HTTPException(422, "Indique le nom de la personne qui approuve la reprise.")
+def create_recovery(confirmation: RecoveryConfirmation, user: Manager) -> dict:
+    require_second_person(confirmation.sandbox_run_id, user)
     incidents = ROOT / "data" / "incidents"
     try:
         sandbox = read_sandbox_validation(incidents, confirmation.sandbox_run_id)
         check_repair_evidence(incidents, sandbox)
-        approval = approve_recovery(APPROVALS_DB, confirmation.sandbox_run_id, sandbox, approved_by)
+        require_open_incident(sandbox.source_run_id)
+        approval = approve_recovery(APPROVALS_DB, confirmation.sandbox_run_id, sandbox, user.name)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     if not approval.submitted_at:

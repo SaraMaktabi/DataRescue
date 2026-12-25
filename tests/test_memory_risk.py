@@ -24,5 +24,5 @@ def test_memory_lead_uses_observed_failure_and_archived_score(tmp_path):
         }},
     }, tmp_path / "incidents")
     diagnosis = list_runs(tmp_path / "predictions", tmp_path / "incidents")[0]["diagnosis"]
-    assert diagnosis["id"] == "MEM"
+    assert diagnosis["id"] == "R4"
     assert diagnosis["lead_seconds"] == 12

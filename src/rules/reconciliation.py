@@ -1,6 +1,6 @@
 """Décision R7 à partir des résultats de réconciliation Gold."""
 
-from datetime import date
+from datetime import date as Date
 
 from pydantic import BaseModel, Field, FiniteFloat
 
@@ -11,10 +11,12 @@ RECOVERY_GATE_TASK = "check_recovery_allowed"
 
 
 class DailyDifference(BaseModel):
-    date: date
+    date: Date | None
     total_debits: FiniteFloat
     total_credits: FiniteFloat
     difference: FiniteFloat
+    lost_transactions: int = 0
+    lost_amount: FiniteFloat = 0
 
 
 class ReconciliationSummary(BaseModel):

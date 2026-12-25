@@ -1,10 +1,14 @@
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.api import airflow_operations, incident_workspace
+from src.api import airflow_operations, dashboard, governance, incident_workspace
+from src.api.auth import User, create_user, current_user
 from src.llm_agent import handoff
+
+MANAGER = User(username="malak", name="Malak", role="manager")
 
 
 def test_workspace_is_scoped_to_an_incident_and_notes_are_idempotent(monkeypatch, tmp_path):
@@ -14,19 +18,88 @@ def test_workspace_is_scoped_to_an_incident_and_notes_are_idempotent(monkeypatch
     monkeypatch.setattr(incident_workspace, "collected_runs", lambda _: [incident])
     app = FastAPI()
     app.include_router(incident_workspace.router)
+    app.dependency_overrides[current_user] = lambda: MANAGER
     client = TestClient(app)
     base = "/api/airflow/incidents"
+    create_user("samira", "Samira", "operator", "mot-de-passe-test", "Test")
 
     assert client.post(f"{base}/assignment", json={**reference, "run_id": "absent", "assignee": "Samira"}).status_code == 404
     assert client.post(f"{base}/assignment", json={**reference, "assignee": " Samira "}).json()["assignee"] == "Samira"
-    note = {**reference, "note_id": "10000000-0000-0000-0000-000000000001", "author": "Samira", "body": "Fichier vérifié."}
+    assert client.post(f"{base}/assignment", json={**reference, "assignee": "Inconnue"}).status_code == 422
+    note = {**reference, "note_id": "10000000-0000-0000-0000-000000000001", "body": "Fichier vérifié."}
     for _ in range(2):
         assert client.post(f"{base}/notes", json=note).status_code == 200
 
     workspace = client.post(f"{base}/workspace", json=reference).json()
     assert workspace["assignee"] == "Samira"
-    assert [note["body"] for note in workspace["notes"]] == ["Fichier vérifié."]
+    assert [(note["author"], note["body"]) for note in workspace["notes"]] == [("Malak", "Fichier vérifié.")]
     assert incident_workspace.assigned_incidents() == {("closing", "one", "silver"): "Samira"}
+
+
+def decision_client(monkeypatch, tmp_path, rows):
+    monkeypatch.setattr(incident_workspace, "WORKSPACE_DB", tmp_path / "workspace.sqlite")
+    monkeypatch.setattr(incident_workspace, "collected_runs", lambda _: rows)
+    app = FastAPI()
+    app.include_router(incident_workspace.router)
+    app.dependency_overrides[current_user] = lambda: MANAGER
+    client = TestClient(app)
+
+    def decide(number, outcome, **changes):
+        return client.post("/api/airflow/incidents/decision", json={
+            "dag_id": "closing", "run_id": "one", "task_id": "silver", "outcome": outcome,
+            "decision_id": f"10000000-0000-0000-0000-{number:012}", "reason": "Fichier remplacé.",
+            **changes,
+        })
+
+    return decide
+
+
+def failed_incident(collected_at="2026-12-01T10:00:00Z"):
+    return {"dag_id": "closing", "run_id": "one", "task_id": "silver", "source": "pipeline",
+            "diagnosis": {"id": "R3"}, "result": {"collected_at": collected_at}}
+
+
+def test_incident_is_closed_then_reopened_with_a_full_audit_trail(monkeypatch, tmp_path):
+    incident = failed_incident()
+    decide = decision_client(monkeypatch, tmp_path, [incident])
+    assert decide(1, "reopened").status_code == 409
+    assert decide(2, "resolved", reason="  ").status_code == 422
+    for _ in range(2):  # Un nouvel envoi de la même décision ne crée pas de doublon.
+        assert decide(3, "resolved").json()["decision"]["author"] == "Malak"
+    assert decide(4, "rejected").status_code == 409
+    assert decide(5, "reopened").json()["decision"] is None
+    assert decide(6, "rejected").json()["decision"]["outcome"] == "rejected"
+
+    events = governance.decision_events(incident_workspace.WORKSPACE_DB)
+    assert [event["title"] for event in events] == ["Incident résolu", "Incident rouvert", "Incident rejeté"]
+    assert events[0]["detail"] == "Par Malak · Fichier remplacé."
+
+
+def test_new_failure_makes_the_previous_decision_obsolete(monkeypatch, tmp_path):
+    incident = failed_incident()
+    decide = decision_client(monkeypatch, tmp_path, [incident])
+    decide(1, "resolved")
+    incident["result"]["collected_at"] = "2099-01-01T10:00:00Z"
+    incident_workspace.attach_decisions([incident])
+    assert incident["decision"] is None
+
+def test_incident_cannot_be_closed_during_a_recovery(monkeypatch, tmp_path):
+    sandbox = {"dag_id": "sandbox", "run_id": "test", "task_id": "validate", "source": "sandbox", "diagnosis": None,
+               "result": {"sandbox_validation": {"source_run_id": "one"}}, "recovery": {"status": "submitted"}}
+    decide = decision_client(monkeypatch, tmp_path, [failed_incident(), sandbox])
+    assert decide(1, "resolved").status_code == 409
+    sandbox["recovery"]["status"] = "failed"
+    assert decide(1, "resolved").status_code == 200
+
+
+def test_closed_incident_refuses_a_recovery(monkeypatch, tmp_path):
+    incident = failed_incident()
+    decide = decision_client(monkeypatch, tmp_path, [incident])
+    monkeypatch.setattr(dashboard, "collected_runs", lambda *_: [incident])
+    dashboard.require_open_incident("one")
+    decide(1, "rejected")
+    with pytest.raises(ValueError, match="Rouvre-le"):
+        dashboard.require_open_incident("one")
 
 
 def test_handoff_keeps_the_blocking_check_even_if_the_agent_omits_it(monkeypatch):
@@ -59,6 +132,7 @@ def test_csv_preview_returns_metadata_without_storing_or_launching(monkeypatch, 
     monkeypatch.setattr(airflow_operations, "ROOT", tmp_path)
     app = FastAPI()
     app.include_router(airflow_operations.router)
+    app.dependency_overrides[current_user] = lambda: MANAGER
     client = TestClient(app)
     url = "/api/airflow/closings/import/preview"
     response = client.post(url, headers={"Content-Type": "text/csv"}, content=example.read_bytes())

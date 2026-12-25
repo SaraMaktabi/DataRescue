@@ -1,8 +1,10 @@
+import { useRights, useUser } from './auth'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   type Diagnosis, type Execution, type Source, type StatusFilter,
   amount, approvalCandidates, date, decisionLabel, executionKey, executionStatus, executionsHref,
+  gapDate, gapDetails,
   isCompletedRecovery, number, recordedAt, recoveryLabels, scenarioNames, score, sourceNames, taskNames,
   airflowPost, incidentHref, operationHref, operationKind, sandboxOrigin,
 } from './airflow'
@@ -28,12 +30,11 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
       <div><dt>Colonnes observées</dt><dd>{diagnosis.observed_columns.join(', ') || 'Aucune'}</dd></div>
     </dl> : diagnosis.id === 'R7' && <>
       <p className="diagnosis-line">Jours non réconciliés · <strong>{number.format(diagnosis.non_reconciled)} sur {number.format(diagnosis.days)}</strong></p>
-      {diagnosis.examples.map(item => <div className="difference-card" key={item.date}>
-        <time dateTime={item.date}>{item.date.split('-').reverse().join('/')}</time>
+      {diagnosis.examples.map(item => <div className="difference-card" key={item.date ?? ''}>
+        <time dateTime={item.date ?? undefined}>{gapDate(item)}</time>
         <dl>
-          <div><dt>Débits</dt><dd>{amount.format(item.total_debits)}</dd></div>
-          <div><dt>Crédits</dt><dd>{amount.format(item.total_credits)}</dd></div>
-          <div className="rose"><dt>Écart</dt><dd>{amount.format(item.difference)}</dd></div>
+          <div><dt>Constat</dt><dd>{gapDetails(item).detail}</dd></div>
+          <div className="rose"><dt>Écart</dt><dd>{amount.format(gapDetails(item).value)}</dd></div>
         </dl>
       </div>)}
       <p className="diagnosis-line"><strong>Revue humaine requise</strong></p>
@@ -51,7 +52,8 @@ function IncidentDiagnosis({ row, diagnosis }: { row: Execution; diagnosis: Diag
 export function RecoveryApproval({ row, onRefresh, onSubmitted }: {
   row: Execution; onRefresh: () => void; onSubmitted?: (runId: string) => void
 }) {
-  const [name, setName] = useState('')
+  const user = useUser()
+  const { approve } = useRights()
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
@@ -60,14 +62,13 @@ export function RecoveryApproval({ row, onRefresh, onSubmitted }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const approvedBy = recovery?.approved_by ?? name.trim()
-    if (pending || !approvedBy) return
+    if (pending) return
     setPending(true)
     setError('')
     setFeedback('')
     try {
       const { run_id } = await airflowPost('recoveries', {
-        sandbox_run_id: row.run_id, approved_by: approvedBy, confirmed: true,
+        sandbox_run_id: row.run_id, confirmed: true,
       })
       setFeedback('Demande envoyée à Airflow.')
       if (onSubmitted) onSubmitted(run_id)
@@ -91,11 +92,13 @@ export function RecoveryApproval({ row, onRefresh, onSubmitted }: {
           Suivre la reprise dans ReFlow <span aria-hidden="true">→</span>
         </a>}
     </div>}
-    {canSubmit && <form className="recovery-form" onSubmit={submit}>
-      {!recovery && <label>Nom de la personne qui approuve
-        <input value={name} onChange={event => setName(event.target.value)} maxLength={100} required />
-      </label>}
-      <button className="button button-primary" disabled={pending || !!feedback || (!recovery && !name.trim())}>
+    {row.launched_by && <p className="role-note">Test lancé par {row.launched_by}.</p>}
+    {canSubmit && !approve && <p className="role-note">Une personne responsable doit approuver la reprise.</p>}
+    {canSubmit && approve && row.launched_by === user.name &&
+      <p className="role-note">Tu as lancé ce test. Une autre personne responsable doit approuver la reprise.</p>}
+    {canSubmit && approve && !!row.launched_by && row.launched_by !== user.name && <form className="recovery-form" onSubmit={submit}>
+      {!recovery && <p className="role-note">La reprise sera approuvée au nom de {user.name}.</p>}
+      <button className="button button-primary" disabled={pending || !!feedback}>
         {pending ? 'Envoi en cours…' : recovery ? 'Réessayer l’envoi vers Airflow' : 'Approuver et relancer Silver'}
       </button>
     </form>}
