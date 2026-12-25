@@ -11,6 +11,18 @@ SILVER_COLUMNS = {
     "merchant_id": "long",
     "mcc": "int",
 }
+# Colonnes habituelles de la source que Silver n'exige pas.
+OPTIONAL_SOURCE_COLUMNS = ("transaction_type", "merchant_city", "merchant_state", "zip", "errors")
+
+
+def null_rates(empty_cells: dict[str, int], rows: int) -> dict:
+    """Valeurs vides des colonnes obligatoires. Une colonne facultative vide est normale :
+    « errors », par exemple, n'est remplie qu'en cas d'erreur de paiement."""
+    rates = {name: 100 * empty_cells[name] / rows for name in SILVER_COLUMNS if rows and name in empty_cells}
+    return {
+        "input_null_rate_pct": max(rates.values(), default=None),
+        "null_columns": {name: round(rate, 2) for name, rate in rates.items() if rate},
+    }
 
 
 class SilverSchemaError(ValueError):

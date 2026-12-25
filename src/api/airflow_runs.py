@@ -47,6 +47,12 @@ class RunKey(BaseModel):
         return self.dag_id, self.run_id, self.task_id
 
 
+class RiskReason(BaseModel):
+    id: str
+    text: str
+    share: float | None = None
+
+
 class Prediction(RunKey):
     scored_at: AwareDatetime
     status: Literal["scored", "unavailable"]
@@ -54,6 +60,8 @@ class Prediction(RunKey):
     threshold: float | None = None
     alert: bool | None = None
     memory: dict | None = None
+    reasons: list[RiskReason] = []
+    proposed_action: str | None = None
 
 
 class ExecutionError(BaseModel):

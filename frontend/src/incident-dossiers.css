@@ -48,3 +48,4 @@
 @media (max-width: 410px) {
   .dossier-compare { grid-template-columns: minmax(0, 1fr); }
 }
+.agent-clues { max-height: 320px; overflow: auto; margin: 8px 0 0; padding: 12px; border-radius: 10px; background: var(--canvas); font-size: .76rem; white-space: pre-wrap; overflow-wrap: anywhere; }

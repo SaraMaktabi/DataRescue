@@ -8,6 +8,7 @@ import IncidentAgent from './IncidentAgent'
 import ImpactGraph from './ImpactGraph'
 import { DecisionPanel, HandoffPanel, TeamPanel } from './IncidentWorkspace'
 import MemoryForecast from './MemoryForecast'
+import RiskReasons from './RiskReasons'
 import './incident-dossiers.css'
 
 type Event = { title: string; detail?: string; at: string; tone?: 'success' | 'alert'; row?: Execution }
@@ -165,6 +166,10 @@ export default function IncidentDossiers({ rows, selected, onRefresh }: {
           <span>Contrôle des totaux</span><small>{reconciliation || recovery?.status === 'refused' ? 'Écart détecté'
             : recovery?.status === 'completed' ? 'Équilibrés' : 'En attente'}</small></li>
       </ol>}
+      {dossier.prediction?.proposed_action && <section className="panel dossier-section">
+        <h3>Alerte reçue avant Silver</h3>
+        <RiskReasons prediction={dossier.prediction} />
+      </section>}
       <ImpactGraph taskId={origin.task_id} rule={diagnosis.id} />
       {((canAnalyze && !conflict) || unknownIncident) &&
         <IncidentAgent key={executionKey(origin)} origin={origin} rows={rows} onRefresh={onRefresh} unknown={unknownIncident} />}

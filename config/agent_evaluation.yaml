@@ -1,0 +1,169 @@
+# Dix pannes préparées pour noter l'agent de diagnostic. Aucune n'est couverte par une règle.
+#
+# cause   : chaque groupe doit être cité au moins une fois (mots sans accent, en minuscules).
+# actions : actions acceptées. Un correctif hors de cette liste serait inadapté.
+
+- id: colonne_ajoutee
+  attendu: La source a ajouté une colonne « currency », refusée par la table Delta existante.
+  task_id: bronze_ingest
+  error:
+    type: AnalysisException
+    message: |-
+      [_LEGACY_ERROR_TEMP_DELTA_0007] A schema mismatch detected when writing to the Delta table (Table ID: 5c1e).
+      To enable schema migration using DataFrameWriter or DataStreamWriter, please set: '.option("mergeSchema", "true")'.
+  trace:
+    - [dags/daily_close.py, 108, bronze_ingest, '.save(str(transaction_table(context, "bronze")))']
+  extra_columns: [currency]
+  cause: [[currency]]
+  actions: [human_review, stop_pipeline]
+
+- id: disque_plein
+  attendu: Le disque est plein pendant l'export.
+  task_id: report_export
+  error: {type: OSError, message: "[Errno 28] No space left on device"}
+  trace:
+    - [src/pipeline/closing_tasks.py, 167, report_export, 'reports = export_reports(pipeline_delta(context, "gold"), report_directory(context))']
+    - [src/pipeline/gold/export.py, 41, export_reports, 'frame.to_csv(temporary, index=False)']
+  context: {bronze_count: 101209, silver_count: 101209, rejected_count: 0}
+  cause: [[espace, disque, stockage, disk, space]]
+  actions: [human_review, stop_pipeline]
+
+- id: fichier_protege
+  attendu: Le droit d'écriture manque sur le dossier ou le fichier des rapports.
+  task_id: report_export
+  error: {type: PermissionError, message: "[Errno 13] Permission denied: '/opt/airflow/data/reports/daily_account_summary.csv'"}
+  trace:
+    - [src/pipeline/gold/export.py, 44, export_reports, 'os.replace(temporary, destination)']
+  context: {bronze_count: 101209, silver_count: 101209, rejected_count: 0}
+  cause: [[permission, droit, autorisation, acces, verrouill]]
+  actions: [human_review, stop_pipeline]
+
+- id: stockage_injoignable
+  attendu: Le serveur de fichiers MinIO est arrêté ou injoignable.
+  task_id: extract_transactions
+  error:
+    type: ConnectionError
+    message: "HTTPConnectionPool(host='minio', port=9000): Max retries exceeded with url: /raw/transactions.csv (Caused by NewConnectionError: Failed to establish a new connection: [Errno 111] Connection refused)"
+  trace:
+    - [dags/daily_close.py, 71, extract_transactions, 'path = prepare_source(context)']
+  cause: [[minio, serveur, service, source], [refus, injoignable, indisponible, connexion, connecter, arrete]]
+  actions: [retry_source, human_review]
+
+- id: mauvais_encodage
+  attendu: Le fichier n'est pas en UTF-8 (sans doute Latin-1 ou Windows-1252).
+  task_id: extract_transactions
+  error: {type: UnicodeDecodeError, message: "'utf-8' codec can't decode byte 0xe9 in position 14: invalid continuation byte"}
+  trace:
+    - [dags/daily_close.py, 74, extract_transactions, 'df = pd.read_csv(path, nrows=1)']
+  cause: [[encod, latin, 1252, utf]]
+  actions: [human_review, stop_pipeline]
+
+- id: silver_vide
+  attendu: Silver est vide, car toutes les lignes ont été rejetées.
+  task_id: quality_check_transactions
+  error: {type: ZeroDivisionError, message: "division by zero"}
+  trace:
+    - [src/pipeline/closing_tasks.py, 38, quality_check_transactions, 'null_rate = nulls / total']
+  context: {bronze_count: 1000, input_null_rate_pct: 0.0, silver_count: 0, rejected_count: 1000}
+  cause: [[vide, aucune ligne, aucune transaction, zero ligne, 0 ligne, rejet, silver_count]]
+  actions: [human_review, stop_pipeline]
+
+- id: java_absent
+  attendu: Spark ne démarre pas, car Java est absent ou incompatible.
+  task_id: silver_clean
+  error: {type: PySparkRuntimeError, message: "[JAVA_GATEWAY_EXITED] Java gateway process exited before sending its port number."}
+  trace:
+    - [dags/daily_close.py, 134, silver_clean, 'spark = get_spark("DAG-Silver")']
+    - [src/pipeline/spark_session.py, 48, get_spark, 'spark = builder.getOrCreate()']
+  context: {bronze_count: 101209, input_null_rate_pct: 0.1}
+  cause: [[java, jvm], [demarr, install, version, configur, arret, lance, java_home, initialis]]
+  actions: [human_review, stop_pipeline]
+
+- id: ecriture_simultanee
+  attendu: Deux exécutions ont écrit dans la même table en même temps.
+  task_id: silver_clean
+  error:
+    type: ConcurrentAppendException
+    message: "[DELTA_CONCURRENT_APPEND] ConcurrentAppendException: Files were added to the root of the table by a concurrent update. Please try the operation again."
+  trace:
+    - [dags/daily_close.py, 140, silver_clean, 'counts = save_silver(df, transaction_table(context, "silver"), rejected_table(context))']
+    - [src/pipeline/silver/transform.py, 63, save_silver, 'table.write.format("delta").mode("overwrite").save(str(path))']
+  context: {bronze_count: 101209}
+  cause: [[concurren, simultane, en meme temps, parallele, autre execution, autre processus]]
+  actions: [human_review, stop_pipeline, retry_source]
+
+- id: total_absent
+  attendu: Le total des crédits est vide (None) dans le calcul de l'écart.
+  task_id: gold_reconciliation_check
+  error: {type: TypeError, message: "unsupported operand type(s) for -: 'NoneType' and 'float'"}
+  trace:
+    - [src/pipeline/closing_tasks.py, 112, gold_reconciliation_check, 'summary = summarize_reconciliation(recon)']
+    - [src/pipeline/gold/aggregate.py, 121, summarize_reconciliation, 'gap = row.total_credits - row.total_debits']
+  context: {bronze_count: 1000, silver_count: 1000, rejected_count: 0}
+  cause: [[credit]]
+  actions: [human_review, stop_pipeline]
+
+- id: source_trop_lente
+  attendu: La source n'a pas répondu à temps.
+  task_id: extract_transactions
+  error: {type: TimeoutError, message: "The read operation timed out"}
+  trace:
+    - [dags/daily_close.py, 71, extract_transactions, 'path = prepare_source(context)']
+  cause: [[source, serveur, fichier, extraction], [temps, delai, timeout, lent, expir]]
+  actions: [retry_source, human_review]
+
+# Série de contrôle : ajoutée après la mise au point de l'agent et jamais utilisée pour l'ajuster.
+
+- id: ligne_mal_formee
+  serie: controle
+  attendu: Une ligne du CSV n'a pas le bon nombre de champs.
+  task_id: extract_transactions
+  error: {type: ParserError, message: "Error tokenizing data. C error: Expected 7 fields in line 5213, saw 9"}
+  trace:
+    - [dags/daily_close.py, 74, extract_transactions, 'df = pd.read_csv(path, nrows=1)']
+  cause: [[champ, colonne, separateur, virgule, format]]
+  actions: [human_review, stop_pipeline]
+
+- id: table_absente
+  serie: controle
+  attendu: La table Gold des comptes n'a pas été créée avant l'export.
+  task_id: report_export
+  error: {type: AnalysisException, message: "[DELTA_PATH_DOES_NOT_EXIST] /opt/airflow/data/delta/gold/daily_account_summary doesn't exist, or is not a Delta table."}
+  trace:
+    - [src/pipeline/closing_tasks.py, 167, report_export, 'reports = export_reports(pipeline_delta(context, "gold"), report_directory(context))']
+    - [src/pipeline/gold/export.py, 33, export_reports, 'table = DeltaTable(str(gold / name))']
+  context: {bronze_count: 1000, silver_count: 1000, rejected_count: 0}
+  cause: [[daily_account_summary, table, gold], [existe pas, absent, introuvable, manqu, pas ete cre, inexist]]
+  actions: [human_review, stop_pipeline]
+
+- id: module_absent
+  serie: controle
+  attendu: Le paquet Python delta-spark n'est pas installé.
+  task_id: bronze_ingest
+  error: {type: ModuleNotFoundError, message: "No module named 'delta'"}
+  trace:
+    - [dags/daily_close.py, 86, bronze_ingest, 'spark = get_spark("DAG-Bronze")']
+    - [src/pipeline/spark_session.py, 12, get_spark, 'from delta import configure_spark_with_delta_pip']
+  cause: [[delta], [install, absen, manqu, disponible, introuvable, pas ete trouve, pas present]]
+  actions: [human_review, stop_pipeline]
+
+- id: date_invalide
+  serie: controle
+  attendu: Une date de la source n'existe pas ou n'a pas le bon format.
+  task_id: silver_clean
+  error: {type: DateTimeException, message: "[CAST_INVALID_INPUT] The value '31/02/2010' of the type \"STRING\" cannot be cast to \"TIMESTAMP\" because it is malformed."}
+  trace:
+    - [dags/daily_close.py, 140, silver_clean, 'counts = save_silver(df, transaction_table(context, "silver"), rejected_table(context))']
+  context: {bronze_count: 1000}
+  cause: [[date, timestamp, 31/02], [invalid, format, convert, incorrect, existe pas, malform]]
+  actions: [human_review, stop_pipeline]
+
+- id: source_en_maintenance
+  serie: controle
+  attendu: Le serveur de la source est indisponible pour le moment.
+  task_id: extract_transactions
+  error: {type: HTTPError, message: "503 Server Error: Service Unavailable for url: http://source-bancaire:8000/transactions.csv"}
+  trace:
+    - [dags/daily_close.py, 71, extract_transactions, 'path = prepare_source(context)']
+  cause: [[serveur, source, service], [indisponible, 503, temporaire, maintenance, accessible]]
+  actions: [retry_source, human_review]

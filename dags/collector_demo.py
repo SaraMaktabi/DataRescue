@@ -9,7 +9,7 @@ from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
 
 from src.collector.airflow_events import collect_failure, collect_success
-from src.pipeline.silver.schema import validate_silver_schema
+from src.pipeline.silver.schema import null_rates, validate_silver_schema
 from src.prediction.airflow_score import predict_silver
 
 SOURCE = Path(__file__).resolve().parents[1] / "data" / "raw" / "transactions.csv"
@@ -19,15 +19,15 @@ def read_demo_metrics() -> dict:
     with SOURCE.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream)
         columns = next(reader, [])
-        count = nulls = 0
+        count, empty_cells = 0, dict.fromkeys(columns, 0)
         for row in reader:
             count += 1
-            nulls += row.count("")
-    cells = count * len(columns)
+            for column, value in zip(columns, row):
+                empty_cells[column] += value == ""
     return {
         "bronze_count": count,
         "file_size_mb": SOURCE.stat().st_size / 1_000_000,
-        "input_null_rate_pct": 100 * nulls / cells if cells else None,
+        **null_rates(empty_cells, count),
     }
 
 

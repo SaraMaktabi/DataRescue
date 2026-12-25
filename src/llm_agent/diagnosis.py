@@ -5,7 +5,7 @@ from typing import Literal, TypeVar
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.agents.config import AGENT_MODEL, OLLAMA_HOST
 
@@ -22,7 +22,7 @@ AssessmentType = TypeVar("AssessmentType", bound=BaseModel)
 
 
 def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens: int,
-               model: str | None = None) -> tuple[AssessmentType, str]:
+               model: str | None = None, context_tokens: int = 1024, timeout: int = 120) -> tuple[AssessmentType, str]:
     # An explicit model remains supported for the existing assistants. New
     # agents use the single shared DATARESCUE_AGENT_MODEL setting.
     model = model or AGENT_MODEL
@@ -32,7 +32,7 @@ def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens
         "stream": False,
         "think": False,
         "format": schema.model_json_schema(),
-        "options": {"temperature": 0, "num_ctx": 1024, "num_predict": max_tokens},
+        "options": {"temperature": 0, "num_ctx": context_tokens, "num_predict": max_tokens},
         "messages": messages,
     }
     request = Request(
@@ -40,11 +40,13 @@ def ask_ollama(schema: type[AssessmentType], messages: list[dict], *, max_tokens
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urlopen(request, timeout=120) as response:
+        with urlopen(request, timeout=timeout) as response:
             content = json.load(response)["message"]["content"]
         return schema.model_validate_json(content), model
     except TimeoutError as exc:
         raise DiagnosisUnavailable("Ollama n’a pas répondu à temps. Réessaie dans un instant.") from exc
+    except ValidationError as exc:
+        raise DiagnosisUnavailable("Le modèle a donné une réponse incomplète. Relance l’analyse.") from exc
     except (URLError, KeyError, TypeError, ValueError) as exc:
         raise DiagnosisUnavailable("Analyse LLM indisponible. Vérifie Ollama et le modèle configuré.") from exc
 

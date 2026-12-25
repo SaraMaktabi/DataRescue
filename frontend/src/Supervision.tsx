@@ -85,6 +85,7 @@ export function Overview({ rows }: { rows: Execution[] }) {
         </div>
         {prediction && prediction.failure_score !== null ? <>
           <div className="bank-score"><strong>{score.format(prediction.failure_score)}</strong><span>Score de risque</span></div>
+          {prediction.reasons?.[0] && <p className="bank-reason">{prediction.reasons[0].text}</p>}
           <div className="bank-card-bottom">
             <div>
               <p className="bank-decision" data-alert={prediction.alert === true}>{decisionLabel(prediction.alert)}

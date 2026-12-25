@@ -75,6 +75,7 @@ def extract_transactions(**context) -> dict:
 def bronze_ingest(**context) -> dict:
     """Ingestion brute CSV -> Delta bronze."""
     from pyspark.sql import functions as F
+    from src.pipeline.silver.schema import null_rates
     from src.pipeline.spark_session import get_spark
 
     source = transaction_source(context)
@@ -92,8 +93,7 @@ def bronze_ingest(**context) -> dict:
           for i, column in enumerate(df.columns)),
     ).first()
     count = stats[0]
-    total_cells = count * len(df.columns)
-    null_rate = 100 * (total_cells - sum(stats[1:])) / total_cells if total_cells else None
+    empty_cells = {column: count - filled for column, filled in zip(df.columns, stats[1:])}
     (
         df.write
         .format("delta")
@@ -102,7 +102,7 @@ def bronze_ingest(**context) -> dict:
     )
     log.info("Bronze : %d lignes", count)
     spark.stop()
-    return {"bronze_count": count, "file_size_mb": file_size_mb, "input_null_rate_pct": null_rate}
+    return {"bronze_count": count, "file_size_mb": file_size_mb, **null_rates(empty_cells, count)}
 
 
 def silver_clean(**context) -> dict:
@@ -169,11 +169,12 @@ with DAG(
         "owner": "datarescue",
         "retries": 1,
         "retry_delay": dt.timedelta(minutes=2),
+        "on_failure_callback": collect_failure,
     },
 ) as dag:
 
     t1_extract = PythonOperator(
-        task_id="extract_transactions", python_callable=extract_transactions, on_failure_callback=collect_failure,
+        task_id="extract_transactions", python_callable=extract_transactions,
     )
     t2_bronze = PythonOperator(task_id="bronze_ingest", python_callable=bronze_ingest)
     silver_score = PythonOperator(
@@ -185,7 +186,6 @@ with DAG(
         task_id="silver_clean",
         python_callable=silver_clean,
         on_success_callback=collect_success,
-        on_failure_callback=collect_failure,
     )
     t4_quality = PythonOperator(task_id="quality_check_transactions", python_callable=quality_check_transactions)
     validation_gate = ShortCircuitOperator(
@@ -204,7 +204,6 @@ with DAG(
         python_callable=check_recovery_allowed,
         retries=0,
         on_success_callback=collect_success,
-        on_failure_callback=collect_failure,
     )
     t10_notify = PythonOperator(task_id="notify_completion", python_callable=notify_completion)
 

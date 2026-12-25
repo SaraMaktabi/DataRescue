@@ -8,6 +8,7 @@ import {
   isCompletedRecovery, number, recordedAt, recoveryLabels, scenarioNames, score, sourceNames, taskNames,
   airflowPost, incidentHref, operationHref, operationKind, sandboxOrigin,
 } from './airflow'
+import RiskReasons from './RiskReasons'
 import SandboxLaunch from './SandboxLaunch'
 
 const statuses: Record<StatusFilter, string> = {
@@ -122,6 +123,7 @@ function PredictionDetails({ row }: { row: Execution }) {
         <small>{date.format(new Date(prediction.scored_at))}</small>
       </div>
     </div> : <p>Score indisponible pour cette tâche.</p>}
+    <RiskReasons prediction={prediction} />
     {observed && <p className="prediction-outcome">{observed}</p>}
   </section>
 }

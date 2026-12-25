@@ -137,3 +137,17 @@ def test_confidence_given_as_a_percentage_is_converted(answer, expected):
 def test_confidence_out_of_range_is_still_refused(answer):
     with pytest.raises(ValueError):
         diagnosis(confidence=answer)
+
+
+def test_model_can_only_choose_an_action_supported_by_the_facts(monkeypatch):
+    schemas = []
+
+    def answer(schema, *args, **kwargs):
+        schemas.append(schema.model_json_schema()["properties"]["recommended_action"])
+        return diagnosis(action="human_review", review=True), "local"
+
+    monkeypatch.setattr(agents, "ask_ollama", answer)
+    agents.diagnosis_agent({"error": "[Errno 28] No space left on device"})
+    agents.diagnosis_agent({"error": "The read operation timed out"})
+    assert schemas[0]["const"] == "human_review"
+    assert schemas[1]["enum"] == ["retry_source", "human_review"]

@@ -14,9 +14,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from src.agents.context import build_incident
 from src.agents.persistence import load_agent_analysis, save_agent_analysis
 from src.agents.workflow import run_agents
 from src.api.airflow_recovery import AirflowUnavailable, airflow_request, submit_run
+from src.api.airflow_runs import Prediction, Result, read_records
 from src.api.auth import Operator, User, allow, record_launch
 from src.collector.airflow_events import run_record_path
 from src.llm_agent.diagnosis import DiagnosisUnavailable
@@ -101,6 +103,21 @@ def analyze_incident(request: AgentAnalysis) -> dict:
         raise HTTPException(503, str(exc)) from exc
 
 
+def incident_history(ref: AgentsAnalysis) -> dict:
+    """Derniers résultats de la même tâche et score ML de cette exécution."""
+    results = sorted(
+        (row for row in read_records(ROOT / "data" / "incidents", Result)
+         if (row.dag_id, row.task_id) == (ref.dag_id, ref.task_id) and row.run_id != ref.run_id),
+        key=lambda row: row.collected_at,
+    )
+    prediction = next((row for row in read_records(ROOT / "data" / "airflow_predictions", Prediction)
+                       if row.key() == (ref.dag_id, ref.run_id, ref.task_id) and row.status == "scored"), None)
+    return {
+        "recent_results": [row.status for row in results[-5:]],
+        "prediction": prediction.model_dump(include={"failure_score", "threshold", "alert"}) if prediction else None,
+    }
+
+
 @router.post("/incidents/agents", dependencies=[Depends(allow("operator", "manager"))])
 def analyze_incident_with_agents(request: AgentsAnalysis) -> dict:
     """Run the proposal-only Diagnosis/Supervisor/Recovery workflow."""
@@ -116,25 +133,17 @@ def analyze_incident_with_agents(request: AgentsAnalysis) -> dict:
             f"Incident couvert par {routed['rule']}. Utiliser le workflow déterministe.",
         )
 
-    incident = {
-        key: record[key]
-        for key in ("dag_id", "run_id", "task_id", "status", "validation_scenario", "prediction", "diagnosis")
-        if key in record
-    }
-    error = record.get("error")
-    if error is not None:
-        incident["error"] = error.get("message", error) if isinstance(error, dict) else error
-        if isinstance(error, dict) and error.get("evidence") is not None:
-            incident["evidence"] = error["evidence"]
+    incident = build_incident(record, **incident_history(request))
     try:
         result = run_agents(incident)
     except DiagnosisUnavailable as exc:
-        raise HTTPException(503, "Ollama ou le modèle configuré est indisponible.") from exc
+        raise HTTPException(503, str(exc)) from exc
     analysis = {
         "dag_id": request.dag_id,
         "run_id": request.run_id,
         "task_id": request.task_id,
         "analyzed_at": datetime.now(UTC).isoformat(),
+        "clues": incident,
         **result,
     }
     save_agent_analysis(analysis, AGENT_ANALYSES_DIR)

@@ -285,3 +285,11 @@ button.text-link { padding: 0; border: 0; background: transparent; text-align: l
   .refresh-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .refresh-control .button { min-height: 36px; }
 }
+.risk-reasons { margin-top: 12px; }
+.risk-reasons h4 { margin: 12px 0 4px; font-size: .85rem; }
+.risk-reasons ul { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.risk-reasons li { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.risk-reasons small { color: var(--dim); font-size: .75rem; }
+.risk-reasons i { height: 5px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.risk-reasons b { display: block; height: 100%; background: var(--accent); }
+.risk-reasons p { margin: 0; }

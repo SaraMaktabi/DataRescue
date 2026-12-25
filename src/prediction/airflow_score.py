@@ -11,6 +11,7 @@ from src.pipeline.validation import validation_case
 from src.prediction.generate_history import FEATURE_COLUMNS
 from src.prediction.portable_xgboost import ARTIFACT, PortableXGBoost
 from src.prediction.memory_risk import memory_prediction
+from src.prediction.risk_reasons import explain_alert
 
 PREDICTIONS_DIR = INCIDENTS_DIR.with_name("airflow_predictions")
 log = logging.getLogger(__name__)
@@ -81,6 +82,14 @@ def score_silver(metrics: dict | None, dag_id: str, run_id: str, task_id: str,
         # Un problème de prédiction ne doit pas être interprété comme une absence de risque.
         log.warning("Prédiction Silver indisponible : %s", exc)
         record["error"] = f"{type(exc).__name__}: {exc}"[:1200]
+    memory = record.get("memory")
+    if record["alert"] or (memory and memory["alert"]):
+        try:
+            # Sous le seuil XGBoost, seule la prévision mémoire justifie l'alerte.
+            contributions = model.contributions(features) if record["alert"] else {}
+            record.update(explain_alert(contributions, features, (metrics or {}).get("null_columns") or {}, memory))
+        except Exception as exc:
+            log.warning("Causes du risque indisponibles : %s", exc)
     record["scored_at"] = datetime.now(timezone.utc).isoformat()
     return write_run_record(record, output_dir)
 

@@ -47,11 +47,16 @@ et crée `airflow_xgb.json` dans le même dossier. Pour remplacer un export apr�
 réentraînement, conserve l’ancien fichier sous un autre nom avant de relancer.
 
 Dans le DAG de clôture, `predict_silver_failure` se lance entre `bronze_ingest`
-et `silver_clean`. Il utilise le nombre de lignes, la taille du CSV et le taux
-de cellules nulles calculés en Bronze, le calendrier et les résultats Silver
+et `silver_clean`. Il utilise le nombre de lignes, la taille du CSV, le taux de
+valeurs vides de la colonne obligatoire la moins remplie, le calendrier et les résultats Silver
 antérieurs disponibles. Les autres variables restent `null` et le modèle
 applique son imputation d’entraînement. Le seuil est celui de l’expérience
 simulée, donc le score sert à l’observation sur les exécutions Airflow.
+
+En cas d’alerte, TreeSHAP mesure ce qui a fait monter le score. Les trois causes
+principales sont enregistrées avec leur valeur mesurée et une action proposée,
+par exemple « Valeurs vides dans les colonnes obligatoires : amount (8 %) ».
+Les colonnes facultatives, comme `errors`, peuvent être vides sans créer d’alerte.
 
 Le score et la décision sont écrits dans `data/airflow_predictions/`. Le
 fichier a le même nom et les mêmes identifiants que son résultat dans

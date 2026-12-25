@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RecoveryApproval } from './AirflowExecutions'
 import SandboxLaunch from './SandboxLaunch'
 import MemoryForecast from './MemoryForecast'
+import RiskReasons from './RiskReasons'
 import {
   airflowPost, amount, date, executionsHref, gapDate, gapDetails, incidentHref, number, operationHref, operationKind, sandboxOrigin, scenarioNames,
   sourceNames, taskNames,
@@ -380,6 +381,7 @@ function RunView({ kind, runId, rows, onRefresh }: {
           <h2>Prévision avant Silver</h2>
           {prediction.failure_score === null ? <p>Score indisponible pour cette exécution.</p> :
             <p><strong>{amount.format(prediction.failure_score)}</strong> · {prediction.alert === null ? 'Décision indisponible' : prediction.alert ? 'Alerte émise' : 'Aucune alerte'}</p>}
+          <RiskReasons prediction={prediction} />
         </section>}
         {schemaDiagnosis && <section className="panel studio-panel">
           <h2>R1 · Diagnostic de schéma</h2>

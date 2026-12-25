@@ -82,6 +82,8 @@ export type Execution = {
     failure_score: number | null
     threshold: number | null
     alert: boolean | null
+    reasons?: { id: string; text: string; share: number | null }[]
+    proposed_action?: string | null
     memory?: null | {
       score: number; threshold: number; alert: boolean; input_rows: number
       file_size_mb: number; budget_mb: number; simulated: boolean; min_action_seconds: number

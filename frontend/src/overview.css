@@ -268,3 +268,4 @@
   .work-queue li { grid-template-columns: minmax(0, 1fr); }
   .work-queue li .button { min-height: 35px; }
 }
+.bank-reason { margin: 0; font-size: .82rem; overflow-wrap: anywhere; }

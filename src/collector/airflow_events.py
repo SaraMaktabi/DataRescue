@@ -52,6 +52,8 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
         "error": details,
         "collected_at": datetime.now(timezone.utc).isoformat(),
     }
+    if status == "failed" and (previous := previous_tasks(context)):
+        event["context"] = previous
     if scenario := validation_case(context):
         event["validation_scenario"] = scenario
     if sandbox_validation is not None:
@@ -63,6 +65,29 @@ def collect_task_result(context: dict, status: str, output_dir: Path | None = No
     log.info("Résultat Airflow %s/%s/%s (%s) enregistré dans %s",
              task.dag_id, task.run_id, task.task_id, status, destination)
     return destination
+
+
+PREVIOUS_RESULTS = {
+    "extract_transactions": ("columns",),
+    "bronze_ingest": ("bronze_count", "input_null_rate_pct"),
+    "silver_clean": ("silver_count", "rejected_count"),
+}
+
+
+def previous_tasks(context: dict) -> dict:
+    """Colonnes et compteurs déjà publiés par les tâches réussies de la même exécution."""
+    ti, facts = context.get("ti"), {}
+    if ti is None:
+        return facts
+    for task_id, keys in PREVIOUS_RESULTS.items():
+        try:
+            result = ti.xcom_pull(task_ids=task_id)
+        except Exception:  # noqa: BLE001 - un indice absent ne doit jamais empêcher l'archivage
+            log.warning("Résultat de %s indisponible pour le dossier.", task_id)
+            continue
+        if isinstance(result, dict):
+            facts |= {key: result[key] for key in keys if result.get(key) is not None}
+    return facts
 
 
 def write_run_record(event: dict, directory: Path) -> Path:

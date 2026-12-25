@@ -57,7 +57,7 @@ function rowEvents(rows: Execution[]): AuditEvent[] {
       title: prediction.alert ? 'Risque de panne au-dessus du seuil' : 'Risque de panne sous le seuil',
       detail: `Score ${score.format(prediction.failure_score)}${prediction.threshold !== null ? ` · seuil ${score.format(prediction.threshold)}` : ''} · ${task}`,
       run: refOf(row),
-      trace: { score: prediction.failure_score, seuil: prediction.threshold, alerte: prediction.alert, mémoire: prediction.memory ?? null },
+      trace: { score: prediction.failure_score, seuil: prediction.threshold, alerte: prediction.alert, causes: prediction.reasons ?? [], action: prediction.proposed_action ?? null, mémoire: prediction.memory ?? null },
     })
     const diagnosis = row.diagnosis
     const at = finishedAt(row)

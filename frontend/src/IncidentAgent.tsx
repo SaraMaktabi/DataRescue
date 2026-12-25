@@ -11,10 +11,12 @@ type AgentResult = {
   task_id: string
   analyzed_at: string
   model: string
+  clues?: Record<string, unknown>
   diagnosis: {
     cause: string
     confidence: number
     evidence: string[]
+    checks?: string[]
     recommended_action: string
     suggested_solution?: string
     requires_human_review: boolean
@@ -27,6 +29,11 @@ type AgentResult = {
     requires_sandbox: true
     requires_human_approval: true
   }
+}
+
+const actionLabels: Record<string, string> = {
+  rename_column: 'Renommer une colonne', deduplicate: 'Retirer les doublons', increase_memory: 'Augmenter la mémoire',
+  retry_source: 'Relancer la lecture de la source', human_review: 'Revue humaine', stop_pipeline: 'Arrêter la clôture',
 }
 
 export default function IncidentAgent({ origin, rows, onRefresh, unknown = false }: {
@@ -117,7 +124,7 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
         <p>{unknownIncident ? 'Aucune règle DataRescue connue ne correspond à cet incident.'
           : 'Le diagnostic déterministe existant guide la validation sur une copie des données.'}</p></div>
       {operate && unknownIncident && !analysisLoading && !agentResult && <button className="button button-primary" type="button" onClick={() => void analyze()}
-        disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours…' : 'Analyser avec les agents'}</button>}
+        disabled={analyzing || waitingSandbox || waitingRecovery}>{analyzing ? 'Analyse en cours (1 à 3 minutes)…' : 'Analyser avec les agents'}</button>}
     </header>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {!unknownIncident && <div className="agent-facts" role="status">
@@ -134,25 +141,30 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
     {unknownIncident && agentResult && <div className="agent-evidence" role="status">
       <small>Modèle Ollama · {agentResult.model}</small>
       <small>Analyse effectuée le {new Date(agentResult.analyzed_at).toLocaleString('fr-FR')}</small>
-      <div><h4>Diagnosis Agent</h4>
-        <p><strong>Cause :</strong> {agentResult.diagnosis.cause}</p>
-        <p><strong>Confiance :</strong> {Math.round(agentResult.diagnosis.confidence * 100)} %</p>
-        <p><strong>Preuves :</strong></p>
+      <div><h4>Agent de diagnostic</h4>
+        <p><strong>Cause probable :</strong> {agentResult.diagnosis.cause}</p>
+        <p><strong>Confiance annoncée par le modèle :</strong> {Math.round(agentResult.diagnosis.confidence * 100)} %</p>
+        <p><strong>Indices retenus :</strong></p>
         <ul>{agentResult.diagnosis.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>
-        <p><strong>Action recommandée :</strong> <code>{agentResult.diagnosis.recommended_action}</code></p>
-        <p><strong>Solution proposée :</strong> {agentResult.diagnosis.suggested_solution || 'Aucune solution proposée.'}</p>
+        {!!agentResult.diagnosis.checks?.length && <>
+          <p><strong>À vérifier par une personne :</strong></p>
+          <ol>{agentResult.diagnosis.checks.map((item, index) => <li key={index}>{item}</li>)}</ol>
+        </>}
+        <p><strong>Action recommandée :</strong> {actionLabels[agentResult.diagnosis.recommended_action] ?? agentResult.diagnosis.recommended_action}</p>
+        <p><strong>Correction à envisager :</strong> {agentResult.diagnosis.suggested_solution || 'Aucune.'}</p>
       </div>
-      <div><h4>Supervisor Agent</h4>
-        <p><strong>Décision :</strong> {agentResult.supervisor.decision === 'recovery' ? 'Recovery' : 'Human review'}</p>
-        <p><strong>Action compatible :</strong> {agentResult.supervisor.action_compatible === true ? 'Oui' : 'Non'}</p>
+      <div><h4>Agent superviseur</h4>
+        <p><strong>Décision :</strong> {agentResult.supervisor.decision === 'recovery' ? 'Correctif à préparer' : 'Revue humaine'}</p>
         <p><strong>Raison :</strong> {agentResult.supervisor.reason}</p>
       </div>
+      {agentResult.clues && <details><summary>Indices envoyés à l’agent</summary>
+        <pre className="agent-clues">{JSON.stringify(agentResult.clues, null, 2)}</pre></details>}
       {agentResult.supervisor.decision === 'human_review' && <p className="notice notice-error"><strong>Intervention humaine requise.</strong></p>}
-      {agentResult.recovery && <div><h4>Recovery Agent</h4>
-        <p><strong>Action :</strong> <code>{agentResult.recovery.action}</code></p>
+      {agentResult.recovery && <div><h4>Agent de reprise</h4>
+        <p><strong>Action :</strong> {actionLabels[agentResult.recovery.action] ?? agentResult.recovery.action}</p>
         {Object.entries(agentResult.recovery.parameters).map(([key, value]) => <p key={key}><strong>{key} :</strong> <code>{value}</code></p>)}
         <p><strong>Raison :</strong> {agentResult.recovery.reason}</p>
-        <p><strong>Sandbox :</strong> Obligatoire</p>
+        <p><strong>Test en bac à sable :</strong> Obligatoire</p>
         <p><strong>Approbation humaine :</strong> Obligatoire</p>
         <p><strong>Plan proposé par l’agent. Validation humaine requise avant toute action.</strong></p>
       </div>}

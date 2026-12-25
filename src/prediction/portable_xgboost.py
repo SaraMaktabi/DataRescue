@@ -58,7 +58,7 @@ class PortableXGBoost:
         self.booster.load_model(bytearray(json.dumps(self.artifact["booster"]).encode("utf-8")))
         self.booster.set_param({"nthread": 1})
 
-    def score(self, features: dict) -> float:
+    def _row(self, features: dict):
         import numpy as np
 
         values = [features[column] for column in NUMERIC]
@@ -68,10 +68,25 @@ class PortableXGBoost:
         ]
         dense.extend(int(values[index] is None) for index in self.artifact["missing_indicators"])
         dense.extend(int(features["task_id"] == category) for category in self.artifact["task_categories"])
-        result = float(self.booster.inplace_predict(np.asarray([dense], dtype=np.float32))[0])
+        return np.asarray([dense], dtype=np.float32)
+
+    def score(self, features: dict) -> float:
+        result = float(self.booster.inplace_predict(self._row(features))[0])
         if not 0 <= result <= 1:
             raise ValueError("Score XGBoost invalide.")
         return result
+
+    def contributions(self, features: dict) -> dict[str, float]:
+        """Part de chaque variable dans le score (TreeSHAP), en log-odds."""
+        from xgboost import DMatrix
+
+        names = [*NUMERIC, *(NUMERIC[index] for index in self.artifact["missing_indicators"]),
+                 *("task_id" for _ in self.artifact["task_categories"])]
+        values = self.booster.predict(DMatrix(self._row(features)), pred_contribs=True)[0]
+        totals = dict.fromkeys((*NUMERIC, "task_id"), 0.0)
+        for name, value in zip(names, values[:-1], strict=True):
+            totals[name] += float(value)
+        return totals | {"base": float(values[-1])}
 
 
 def main() -> None:
