@@ -35,13 +35,14 @@ const pages = {
 }
 type Page = keyof typeof pages
 const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents', '#journal'] as const
-const adminPages = ['#supervision', '#admin', ...primaryPages.slice(1)] as const
+const adminPages = ['#admin', '#journal'] as const
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
 function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLogout: () => void }) {
   const user = useUser()
   const { operate, administer } = useRights()
+  const idle = page === '#admin' // Cette page ne lit pas les exécutions.
   const [rows, setRows] = useState<Execution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -55,6 +56,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
   }, [])
 
   useEffect(() => {
+    if (idle) return
     const request = new AbortController()
     async function load() {
       try {
@@ -71,7 +73,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
     }
     void load()
     return () => request.abort()
-  }, [revision])
+  }, [revision, idle])
 
   const todo = updated ? inboxItems(rows, []).filter(item => item.filter === 'todo').length : 0
 
@@ -86,18 +88,18 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
       document.getElementById('dashboard-main')?.focus()
     }}>Aller au contenu</a>
     <aside className="dashboard-sidebar">
-      <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
+      <a className="sidebar-brand" href={administer ? '#admin' : '#supervision'} aria-label={brandName}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
         {(administer ? adminPages : primaryPages).map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
           <NavIcon page={href} /><span>{pages[href].title}</span>
           {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
         </a>)}
-        <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
+        {!administer && <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
           <summary>Outils techniques</summary>
           {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
             <NavIcon page={href} /><span>{pages[href].title}</span>
           </a>)}
-        </details>
+        </details>}
       </nav>
       <div className="sidebar-user">
         <span className="team-avatar" aria-hidden="true">{user.name.slice(0, 1).toUpperCase()}</span>
@@ -189,7 +191,7 @@ function App() {
   if (user === undefined) return null
   if (!user) return <Login onLogin={setUser} />
   if (!page) return null
-  return <UserProvider value={user}><Dashboard page={page} route={route} onLogout={() => void logout()} /></UserProvider>
+  return <UserProvider value={user}><Dashboard page={user.role === 'admin' && page !== '#journal' ? '#admin' : page} route={route} onLogout={() => void logout()} /></UserProvider>
 }
 
 const root = document.getElementById('root')

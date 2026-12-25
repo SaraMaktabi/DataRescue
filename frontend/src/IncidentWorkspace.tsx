@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRights, useUser } from './auth'
-import { airflowPost, date, decisionLabels, type Execution, type IncidentDecision } from './airflow'
+import { airflowPost, date, decisionLabels, type AssignmentRequest, type Execution, type IncidentDecision } from './airflow'
 
+type AssignmentEvent = AssignmentRequest & { action: 'requested' | 'accepted' | 'refused' | 'cancelled' | 'taken' | 'released' }
+type Reply = 'accepted' | 'refused' | 'cancelled' | 'released'
 type Workspace = {
   assignee: string | null
+  request: AssignmentRequest | null
+  history: AssignmentEvent[]
   team: string[]
   notes: { id: string; author: string; body: string; created_at: string }[]
 }
@@ -66,12 +70,29 @@ function HandoffPanel({ incident }: { incident: IncidentReference }) {
   </section>
 }
 
+const replyFeedback: Record<Reply, string> = {
+  accepted: 'Tu es maintenant en charge.', refused: 'Demande refusée.',
+  cancelled: 'Demande annulée.', released: 'Prise en charge retirée.',
+}
+
+function assignmentText({ action, assignee, author }: AssignmentEvent) {
+  const by = author === assignee ? '' : ` par ${author}`
+  switch (action) {
+    case 'requested': return `${author} a demandé à ${assignee}`
+    case 'accepted': return `${assignee} a accepté`
+    case 'refused': return `${assignee} a refusé`
+    case 'cancelled': return `Demande à ${assignee} annulée${by}`
+    case 'taken': return `${assignee} a pris l’incident en charge`
+    case 'released': return `${assignee} n’est plus en charge${by && ` : retrait${by}`}`
+  }
+}
+
 function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRefresh: () => void }) {
   const { dag_id, run_id, task_id } = incident
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [name, setName] = useState('')
   const user = useUser()
-  const { operate } = useRights()
+  const { operate, approve } = useRights()
   const [note, setNote] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -87,7 +108,6 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
         const data = await airflowPost<Workspace>('incidents/workspace', { dag_id, run_id, task_id })
         if (active) {
           setWorkspace(data)
-          setName(data.assignee ?? '')
         }
       } catch (failure) {
         if (active) setError(failure instanceof Error ? failure.message : 'Suivi d’équipe indisponible.')
@@ -99,31 +119,43 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
     return () => { active = false }
   }, [dag_id, run_id, task_id, revision])
 
-  async function save(kind: 'assignment' | 'notes') {
+  async function send(path: string, fields: object, done: (data: Workspace) => void) {
     setSaving(true)
     setError('')
     setFeedback('')
-    if (kind === 'notes') noteId.current ??= crypto.randomUUID()
-    const fields = kind === 'assignment' ? { assignee: name.trim() || null }
-      : { note_id: noteId.current, body: note.trim() }
     try {
-      const data = await airflowPost<Workspace>(`incidents/${kind}`, { ...incident, ...fields })
+      const data = await airflowPost<Workspace>(`incidents/${path}`, { ...incident, ...fields })
       setWorkspace(data)
-      if (kind === 'notes') {
-        setNote('')
-        noteId.current = null
-        setFeedback('Note ajoutée.')
-      } else {
-        setName(data.assignee ?? '')
-        setFeedback(data.assignee ? 'Attribution enregistrée.' : 'Attribution retirée.')
-        onRefresh()
-      }
+      done(data)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Enregistrement impossible.')
     } finally {
       setSaving(false)
     }
   }
+
+  const assign = (assignee: string) => send('assignment', { assignee }, data => {
+    setName('')
+    setFeedback(data.request ? `Demande enregistrée. ${assignee} doit l’accepter.` : 'Tu es maintenant en charge.')
+    onRefresh()
+  })
+  const reply = (action: Reply) => send('assignment/reply', { action }, () => {
+    setFeedback(replyFeedback[action])
+    onRefresh()
+  })
+  const addNote = () => {
+    noteId.current ??= crypto.randomUUID()
+    return send('notes', { note_id: noteId.current, body: note.trim() }, () => {
+      setNote('')
+      noteId.current = null
+      setFeedback('Note ajoutée.')
+    })
+  }
+
+  const owner = workspace?.assignee ?? null
+  const request = workspace?.request ?? null
+  const others = workspace?.team.filter(member =>
+    member !== user.name && member !== owner && member !== request?.assignee) ?? []
 
   return <section className="panel dossier-section team-panel" aria-labelledby="team-title">
     <header className="team-head">
@@ -137,21 +169,42 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
       setLoading(true)
       setRevision(value => value + 1)
     }}>Réessayer</button>}
+    {workspace && <div className="assignment-state">
+      <p><strong>{owner ? `Pris en charge par ${owner}` : 'Personne n’est en charge'}</strong>
+        {operate && owner && (owner === user.name || approve) && <button className="link-button" type="button" disabled={saving}
+          onClick={() => void reply('released')}>{owner === user.name ? 'Ne plus m’en occuper' : 'Retirer'}</button>}</p>
+      {request && <div className="assignment-request">
+        <p>{request.assignee === user.name
+          ? <><strong>{request.author} te demande de prendre cet incident en charge.</strong> Tu peux refuser.</>
+          : <><strong>En attente de l’accord de {request.assignee}</strong> · demandé par {request.author}</>}
+          <time dateTime={request.created_at}>{date.format(new Date(request.created_at))}</time></p>
+        {operate && request.assignee === user.name && <div>
+          <button className="button button-primary" type="button" disabled={saving} onClick={() => void reply('accepted')}>Accepter</button>
+          <button className="button button-secondary" type="button" disabled={saving} onClick={() => void reply('refused')}>Refuser</button>
+        </div>}
+        {operate && request.assignee !== user.name && (request.author === user.name || approve) &&
+          <button className="link-button" type="button" disabled={saving} onClick={() => void reply('cancelled')}>Annuler la demande</button>}
+      </div>}
+      {workspace.history.length > 0 && <details>
+        <summary>Historique ({workspace.history.length})</summary>
+        <ol>{workspace.history.map((event, index) => <li key={workspace.history.length - index}>
+          <time dateTime={event.created_at}>{date.format(new Date(event.created_at))}</time> {assignmentText(event)}</li>)}</ol>
+      </details>}
+    </div>}
     {workspace && <div className="team-grid">
       {operate ? <div className="team-forms">
-        <form className="assignment-form" onSubmit={event => { event.preventDefault(); void save('assignment') }}>
-          <label>Personne en charge
-            <select value={name} disabled={saving} onChange={event => setName(event.target.value)}>
-              <option value="">Personne</option>
-              {[...new Set([...(workspace.assignee ? [workspace.assignee] : []), ...workspace.team])].map(member =>
-                <option key={member}>{member}</option>)}
+        {owner !== user.name && request?.assignee !== user.name && <button className="button button-secondary" type="button"
+          disabled={saving} onClick={() => void assign(user.name)}>Je m’en occupe</button>}
+        {others.length > 0 && <form className="assignment-form" onSubmit={event => { event.preventDefault(); void assign(name) }}>
+          <label>Demander à une autre personne
+            <select value={name} disabled={saving} required onChange={event => setName(event.target.value)}>
+              <option value="">Choisir…</option>
+              {others.map(member => <option key={member}>{member}</option>)}
             </select>
           </label>
-          <button className="button button-secondary" disabled={saving || name.trim() === (workspace.assignee ?? '')}>
-            Enregistrer
-          </button>
-        </form>
-        <form className="note-form" onSubmit={event => { event.preventDefault(); void save('notes') }}>
+          <button className="button button-secondary" disabled={saving || !name}>Demander</button>
+        </form>}
+        <form className="note-form" onSubmit={event => { event.preventDefault(); void addNote() }}>
           <label>Nouvelle note
             <textarea value={note} rows={3} maxLength={1000} placeholder="Vérification effectuée ou point à reprendre…" required disabled={saving}
               onChange={event => { setNote(event.target.value); noteId.current = null }} />
@@ -162,7 +215,7 @@ function TeamPanel({ incident, onRefresh }: { incident: IncidentReference; onRef
           </div>
         </form>
         {feedback && <p role="status" className="team-feedback">{feedback}</p>}
-      </div> : <p className="role-note">{workspace.assignee ? `En charge : ${workspace.assignee}.` : 'Personne n’est encore en charge de cet incident.'}</p>}
+      </div> : <p className="role-note">Ton rôle permet de lire le suivi, pas de le modifier.</p>}
       <div className="team-feed">
         {workspace.notes.length > 0 ? <ul className="team-notes">
           {workspace.notes.map(entry => <li key={entry.id}>

@@ -1,4 +1,4 @@
-"""Attribution, notes et passation à partir des incidents collectés."""
+"""Prise en charge, notes et passation à partir des incidents collectés."""
 
 import sqlite3
 from contextlib import closing
@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, StringConstraints
+from pydantic import StringConstraints
 
 from src.api.airflow_runs import RunKey, collected_runs
 from src.api.auth import Manager, Operator, team_members
@@ -22,7 +22,11 @@ NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 
 
 class Assignment(RunKey):
-    assignee: Name | None
+    assignee: Name
+
+
+class AssignmentReply(RunKey):
+    action: Literal["accepted", "refused", "cancelled", "released"]
 
 
 class Note(RunKey):
@@ -51,9 +55,10 @@ def open_workspace() -> sqlite3.Connection:
     database.row_factory = sqlite3.Row
     try:
         database.executescript("""
-            CREATE TABLE IF NOT EXISTS assignments (
+            CREATE TABLE IF NOT EXISTS assignment_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 dag_id TEXT NOT NULL, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
-                assignee TEXT NOT NULL, PRIMARY KEY (dag_id, run_id, task_id)
+                action TEXT NOT NULL, assignee TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS notes (
                 dag_id TEXT NOT NULL, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
@@ -72,14 +77,38 @@ def open_workspace() -> sqlite3.Connection:
     return database
 
 
+def apply_assignment(state: dict, event: sqlite3.Row) -> dict:
+    """Une demande ne change pas la personne en charge : seul son accord le fait."""
+    action = event["action"]
+    if action == "requested":
+        return {**state, "request": {key: event[key] for key in ("assignee", "author", "created_at")}}
+    if action in ("accepted", "taken"):
+        return {"assignee": event["assignee"], "request": None}
+    if action == "released":
+        return {**state, "assignee": None}
+    return {**state, "request": None}  # refused, cancelled
+
+
+def assignment_state(database: sqlite3.Connection, ref: RunKey) -> tuple[dict, list[dict]]:
+    history = database.execute("""
+        SELECT action, assignee, author, created_at FROM assignment_events
+        WHERE dag_id = ? AND run_id = ? AND task_id = ? ORDER BY id
+    """, ref.key()).fetchall()
+    state = {"assignee": None, "request": None}
+    for event in history:
+        state = apply_assignment(state, event)
+    return state, [dict(event) for event in reversed(history)]
+
+
 def assigned_incidents() -> dict:
     if not WORKSPACE_DB.is_file():
         return {}
+    states: dict = {}
     with closing(open_workspace()) as database:
-        return {
-            (row["dag_id"], row["run_id"], row["task_id"]): row["assignee"]
-            for row in database.execute("SELECT * FROM assignments")
-        }
+        for event in database.execute("SELECT * FROM assignment_events ORDER BY id"):
+            key = event["dag_id"], event["run_id"], event["task_id"]
+            states[key] = apply_assignment(states.get(key, {"assignee": None, "request": None}), event)
+    return states
 
 
 def attach_decisions(rows: list[dict]) -> None:
@@ -114,17 +143,14 @@ def recovery_in_progress(origin: dict, rows: list[dict]) -> bool:
 
 def read_workspace(ref: RunKey) -> dict:
     if not WORKSPACE_DB.is_file():
-        return {"assignee": None, "notes": [], "team": team_members()}
+        return {"assignee": None, "request": None, "history": [], "notes": [], "team": team_members()}
     with closing(open_workspace()) as database, database:
-        assignment = database.execute(
-            "SELECT assignee FROM assignments WHERE dag_id = ? AND run_id = ? AND task_id = ?", ref.key(),
-        ).fetchone()
+        state, history = assignment_state(database, ref)
         notes = database.execute("""
             SELECT id, author, body, created_at FROM notes WHERE dag_id = ? AND run_id = ? AND task_id = ?
             ORDER BY created_at DESC, id DESC
         """, ref.key())
-        return {"assignee": assignment["assignee"] if assignment else None, "notes": [dict(row) for row in notes],
-                "team": team_members()}
+        return {**state, "history": history, "notes": [dict(row) for row in notes], "team": team_members()}
 
 
 @router.post("/workspace")
@@ -133,19 +159,51 @@ def workspace(ref: RunKey) -> dict:
     return read_workspace(ref)
 
 
+def record_assignment(database: sqlite3.Connection, ref: RunKey, action: str, assignee: str, author: str) -> None:
+    database.execute("""
+        INSERT INTO assignment_events (dag_id, run_id, task_id, action, assignee, author, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (*ref.key(), action, assignee, author, datetime.now(timezone.utc).isoformat()))
+
+
 @router.post("/assignment")
 def assign(ref: Assignment, user: Operator) -> dict:
+    """Prend l'incident pour soi, ou demande son accord à une autre personne."""
     incident_record(ref)
-    if ref.assignee is not None and ref.assignee not in team_members():
+    if ref.assignee not in team_members():
         raise HTTPException(422, "Choisis une personne qui a un compte actif.")
     with closing(open_workspace()) as database, database:
-        if ref.assignee is None:
-            database.execute("DELETE FROM assignments WHERE dag_id = ? AND run_id = ? AND task_id = ?", ref.key())
+        database.execute("BEGIN IMMEDIATE")
+        state, _ = assignment_state(database, ref)
+        if state["assignee"] == ref.assignee:
+            raise HTTPException(409, f"{ref.assignee} est déjà en charge de cet incident.")
+        if ref.assignee == user.name:
+            record_assignment(database, ref, "taken", user.name, user.name)
+        elif state["request"] and state["request"]["assignee"] == ref.assignee:
+            raise HTTPException(409, f"Une demande attend déjà la réponse de {ref.assignee}.")
         else:
-            database.execute("""
-                INSERT INTO assignments VALUES (?, ?, ?, ?)
-                ON CONFLICT (dag_id, run_id, task_id) DO UPDATE SET assignee = excluded.assignee
-            """, (*ref.key(), ref.assignee))
+            record_assignment(database, ref, "requested", ref.assignee, user.name)
+    return read_workspace(ref)
+
+
+@router.post("/assignment/reply")
+def reply_assignment(ref: AssignmentReply, user: Operator) -> dict:
+    incident_record(ref)
+    with closing(open_workspace()) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        state, _ = assignment_state(database, ref)
+        request = state["request"]
+        if ref.action == "released":
+            assignee, allowed = state["assignee"], {state["assignee"]}
+        else:
+            assignee = request["assignee"] if request else None
+            allowed = {request["author"] if ref.action == "cancelled" else assignee} if request else set()
+        if assignee is None:
+            raise HTTPException(409, "Cette demande n’est plus en attente. Actualise le dossier.")
+        # Personne ne répond à la place d'un autre. Un responsable peut seulement annuler ou libérer.
+        if user.name not in allowed and not (user.role == "manager" and ref.action in ("cancelled", "released")):
+            raise HTTPException(403, "Seule la personne concernée peut répondre.")
+        record_assignment(database, ref, ref.action, assignee, user.name)
     return read_workspace(ref)
 
 

@@ -47,6 +47,8 @@ def users() -> dict:
         since = (datetime.now(UTC) - timedelta(days=ACTIVITY_DAYS + 1)).isoformat()
         changes = database.execute(
             "SELECT author, action, created_at FROM account_events WHERE created_at >= ?", (since,)).fetchall()
+        events = database.execute(
+            "SELECT id, author, action, created_at FROM account_events ORDER BY id DESC LIMIT 200").fetchall()
         runs = database.execute("SELECT name, kind, created_at FROM launches WHERE created_at >= ?", (since,)).fetchall()
     activity = [
         {"at": row["created_at"], "author": row["author"], "action": row["action"], "kind": "account"} for row in changes
@@ -56,6 +58,7 @@ def users() -> dict:
     ]
     return {
         "users": [{**dict(row), "active": bool(row["active"]), "connected": bool(row["connected"])} for row in rows],
+        "events": [dict(event) for event in events],
         "activity": sorted(activity, key=lambda event: event["at"], reverse=True),
     }
 

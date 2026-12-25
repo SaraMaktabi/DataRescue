@@ -1,4 +1,4 @@
-import { apiFetch } from './auth'
+import { apiFetch, useRights } from './auth'
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   executionsHref, incidentHref, number, recoveryLabels, score, sourceNames, taskNames, type Execution,
@@ -7,7 +7,7 @@ import { isTestIncident } from './incidentWorkflow'
 import './audit-journal.css'
 
 type Actor = 'ml' | 'rule' | 'llm' | 'validator' | 'human'
-type Decision = 'alert' | 'ok' | 'proposed' | 'escalated' | 'approved' | 'refused' | 'completed' | 'info'
+type Decision = 'alert' | 'ok' | 'proposed' | 'escalated' | 'approved' | 'refused' | 'completed' | 'info' | 'assigned'
 type RunRef = { dag_id: string | null; run_id: string; task_id: string | null }
 type AuditEvent = {
   id: string; at: string; kind: Actor; decision: Decision; title: string; detail: string
@@ -25,7 +25,7 @@ const actorOrder: Actor[] = ['ml', 'rule', 'llm', 'validator', 'human']
 
 const decisions: Record<Decision, string> = {
   alert: 'Alerte', ok: 'Sous le seuil', proposed: 'Correctif proposé', escalated: 'Escaladé',
-  approved: 'Approuvé', refused: 'Refusé', completed: 'Terminé', info: 'Note',
+  approved: 'Approuvé', refused: 'Refusé', completed: 'Terminé', info: 'Note', assigned: 'Prise en charge',
 }
 const decisionFilters: { id: string; label: string; match: Decision[] }[] = [
   { id: 'all', label: 'Toutes', match: [] },
@@ -33,6 +33,7 @@ const decisionFilters: { id: string; label: string; match: Decision[] }[] = [
   { id: 'refused', label: 'Refusées', match: ['refused'] },
   { id: 'escalated', label: 'Escaladées', match: ['escalated'] },
   { id: 'proposed', label: 'Propositions', match: ['proposed'] },
+  { id: 'assigned', label: 'Prises en charge', match: ['assigned'] },
   { id: 'alert', label: 'Alertes ML', match: ['alert'] },
 ]
 
@@ -129,6 +130,7 @@ function download(events: AuditEvent[]) {
 }
 
 export default function AuditJournal({ rows }: { rows: Execution[] }) {
+  const { administer } = useRights()
   const [extra, setExtra] = useState<AuditEvent[]>([])
   const [extraError, setExtraError] = useState(false)
   const [actor, setActor] = useState<Actor | 'all'>('all')
@@ -155,7 +157,7 @@ export default function AuditJournal({ rows }: { rows: Execution[] }) {
     (!run.task_id || row.task_id === run.task_id) && (!run.dag_id || row.dag_id === run.dag_id))
   const hrefFor = (event: AuditEvent) => {
     const row = rowFor(event.run)
-    if (!row) return null
+    if (!row || administer) return null // L'admin lit le journal, sans ouvrir les dossiers.
     return row.diagnosis ? incidentHref(row) : executionsHref({ row })
   }
 

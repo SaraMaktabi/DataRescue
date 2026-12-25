@@ -113,6 +113,10 @@ tr[data-active="false"] :is(.account-avatar, .account-role) { filter: grayscale(
 .admin-block li strong span { color: var(--ko); font-size: .79rem; }
 .admin-block li[data-ok="true"] strong span { color: var(--ok); }
 
+.admin-page .admin-journal { max-height: 340px; margin-top: 8px; overflow-y: auto; }
+.admin-journal li { display: grid; grid-template-columns: 170px minmax(0, 1fr) auto; gap: 4px 14px; padding: 11px 0; border-top: 1px solid var(--line); font-size: .87rem; }
+.admin-journal :is(time, small) { color: var(--dim); font-size: .8rem; }
+
 @media (prefers-reduced-motion: no-preference) {
   .admin-dialog[open] { animation: admin-dialog-in .22s ease-out; }
   @keyframes admin-dialog-in { from { opacity: 0; transform: translateY(10px); } }
@@ -131,6 +135,7 @@ tr[data-active="false"] :is(.account-avatar, .account-role) { filter: grayscale(
   .admin-table [data-column="launches"], .admin-table [data-column="connected"] { display: none; }
 }
 @media (max-width: 560px) {
+  .admin-journal li { grid-template-columns: minmax(0, 1fr); }
   .role-choice, .admin-form-pair { grid-template-columns: minmax(0, 1fr); }
   .admin-table [data-column="active"], .admin-table .account-avatar { display: none; }
   .admin-page .admin-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

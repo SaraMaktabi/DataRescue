@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useUser } from './auth'
 import { date, executionKey, incidentHref, number, sourceNames, type Execution } from './airflow'
 import { inboxItems, incidentTitle, isTestIncident, loadActiveSandboxes, type ActiveSandbox, type InboxFilter } from './incidentWorkflow'
 import './incident-inbox.css'
@@ -11,6 +12,7 @@ const ruleHints: Record<string, string> = {
 }
 
 export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; onRefresh: () => void }) {
+  const user = useUser()
   const [filter, setFilter] = useState<InboxFilter>('todo')
   const [query, setQuery] = useState('')
   const [activeSandboxes, setActiveSandboxes] = useState<ActiveSandbox[]>([])
@@ -40,7 +42,7 @@ export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; 
   const items = inboxItems(rows, activeSandboxes)
   const term = query.trim().toLocaleLowerCase('fr-FR')
   const visible = items.filter(({ row, filter: group }) => group === filter && (!term ||
-    [row.run_id, row.diagnosis?.id, incidentTitle(row), row.assignee].some(value => value?.toLocaleLowerCase('fr-FR').includes(term))))
+    [row.run_id, row.diagnosis?.id, incidentTitle(row), row.assignee, row.assignment_request?.assignee].some(value => value?.toLocaleLowerCase('fr-FR').includes(term))))
 
   return <section className="panel inbox" aria-label="Incidents de clôture">
     <div className="inbox-controls">
@@ -67,6 +69,8 @@ export default function IncidentInbox({ rows, onRefresh }: { rows: Execution[]; 
           <small>{isTestIncident(row) ? <span className="inbox-test">Test</span> : sourceNames[row.source]}
             {at && <> · <time dateTime={at}>{date.format(new Date(at))}</time></>}</small>
           {row.assignee && <span className="incident-owner" title="Personne en charge">{row.assignee}</span>}
+          {row.assignment_request && <span className="incident-owner" data-pending="true">
+            {row.assignment_request.assignee === user.name ? 'Ta réponse est attendue' : `En attente de ${row.assignment_request.assignee}`}</span>}
         </div>
         <span className={`inbox-status inbox-status-${group}`}>{status}</span>
         <a className="button button-secondary inbox-action" href={href}>{action} <span aria-hidden="true">→</span></a>

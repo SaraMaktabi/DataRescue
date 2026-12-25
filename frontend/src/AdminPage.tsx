@@ -8,7 +8,8 @@ type Account = {
   username: string; name: string; role: Role; active: boolean; created_at: string; connected: boolean; launches: number
 }
 type Activity = { at: string; author: string; action: string; kind: 'account' | 'launch' }
-type Directory = { users: Account[]; activity: Activity[] }
+type AccountEvent = { id: number; author: string; action: string; created_at: string }
+type Directory = { users: Account[]; activity: Activity[]; events: AccountEvent[] }
 type Service = { name: string; ok: boolean; detail: string }
 /** Enregistre un changement et renvoie le message d'erreur, ou null si tout va bien. */
 type Save = (path: string, body: object, message: string) => Promise<string | null>
@@ -376,13 +377,17 @@ function AccountTable({ accounts, onSave }: { accounts: Account[]; onSave: Save 
   </>
 }
 
+function actionLabel(action: string) {
+  return action.replace(/\((operator|manager|admin)\)$/, (_, role: Role) => `(${roleLabels[role]})`)
+}
+
 function RecentActivity({ activity }: { activity: Activity[] }) {
   return <section className="panel overview-panel admin-block" aria-labelledby="recent-title">
     <header className="section-heading"><h2 id="recent-title">Activité récente</h2><a className="text-link" href="#journal">Journal d’audit</a></header>
     <div>
       {activity.length === 0 && <p className="admin-empty">Aucune action récente.</p>}
       <ul>{activity.slice(0, 4).map((event, index) => <li key={index}>
-        <strong>{event.action.replace(/\((operator|manager|admin)\)$/, (_, role: Role) => `(${roleLabels[role]})`)}</strong>
+        <strong>{actionLabel(event.action)}</strong>
         <p>{event.author} · <time dateTime={event.at}>{moment.format(new Date(event.at))}</time></p>
       </li>)}</ul>
     </div>
@@ -437,7 +442,7 @@ export default function AdminPage() {
 
   if (error) return <p className="notice notice-error" role="alert">{error}</p>
   if (!directory) return <p role="status">Chargement des comptes…</p>
-  const { users, activity } = directory
+  const { users, activity, events } = directory
   const active = users.filter(account => account.active).length
   const launches = activity.filter(event => event.kind === 'launch').length
   const failing = services?.filter(service => !service.ok) ?? []
@@ -463,5 +468,12 @@ export default function AdminPage() {
     </section>
     <div className="admin-columns"><RoleChart accounts={users} /><RecentActivity activity={activity} />
       <Services services={services} error={servicesError} onRefresh={checkServices} /></div>
+    <section className="panel overview-panel" aria-labelledby="account-journal-title">
+      <header className="section-heading"><h2 id="account-journal-title">Journal des comptes</h2></header>
+      {events.length ? <ol className="admin-journal">{events.map(event => <li key={event.id}>
+        <time dateTime={event.created_at}>{moment.format(new Date(event.created_at))}</time>
+        <span>{actionLabel(event.action)}</span><small>par {event.author}</small></li>)}</ol>
+        : <p className="admin-empty">Aucun changement enregistré.</p>}
+    </section>
   </div>
 }

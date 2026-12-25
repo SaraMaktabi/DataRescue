@@ -21,6 +21,10 @@ SESSION_SECONDS = 8 * 3600
 MAX_FAILURES = 5
 LOCK_SECONDS = 300
 OPEN_PATHS = {"/api/auth/login", "/api/auth/me"}
+# Moindre privilège : hors comptes et services, l'admin lit seulement le journal d'audit,
+# que la page construit à partir de ces deux adresses.
+ADMIN_PATHS = ("/api/admin/", "/api/auth/")
+JOURNAL_PATHS = {"/api/audit", "/api/airflow/executions"}
 
 Role = Literal["operator", "manager", "admin"]
 Username = Annotated[str, StringConstraints(
@@ -133,7 +137,10 @@ def protect(request: Request) -> None:
     if request.method != "GET" and origin and urlsplit(origin).netloc != request.headers.get("host"):
         raise HTTPException(403, "Demande refusée : elle vient d’un autre site.")
     if request.url.path not in OPEN_PATHS:
-        current_user(request)
+        user = current_user(request)
+        path = request.url.path
+        if user.role == "admin" and not path.startswith(ADMIN_PATHS) and path not in JOURNAL_PATHS:
+            raise HTTPException(403, "L’admin gère les comptes et lit le journal, sans accès aux clôtures.")
 
 
 def allow(*roles: Role):
@@ -144,7 +151,6 @@ def allow(*roles: Role):
     return check
 
 
-# L'admin gère les comptes et consulte : il ne lance rien et n'approuve rien.
 Operator = Annotated[User, Depends(allow("operator", "manager"))]
 Manager = Annotated[User, Depends(allow("manager"))]
 Admin = Annotated[User, Depends(allow("admin"))]
