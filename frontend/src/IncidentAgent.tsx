@@ -15,9 +15,10 @@ type AgentResult = {
     confidence: number
     evidence: string[]
     recommended_action: string
+    suggested_solution?: string
     requires_human_review: boolean
   }
-  supervisor: { decision: 'recovery' | 'human_review'; reason: string }
+  supervisor: { decision: 'recovery' | 'human_review'; action_compatible?: boolean; reason: string }
   recovery: null | {
     action: string
     parameters: Record<string, string>
@@ -131,9 +132,11 @@ export default function IncidentAgent({ origin, rows, onRefresh, unknown = false
         <p><strong>Preuves :</strong></p>
         <ul>{agentResult.diagnosis.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>
         <p><strong>Action recommandée :</strong> <code>{agentResult.diagnosis.recommended_action}</code></p>
+        <p><strong>Solution proposée :</strong> {agentResult.diagnosis.suggested_solution || 'Aucune solution proposée.'}</p>
       </div>
       <div><h4>Supervisor Agent</h4>
         <p><strong>Décision :</strong> {agentResult.supervisor.decision === 'recovery' ? 'Recovery' : 'Human review'}</p>
+        <p><strong>Action compatible :</strong> {agentResult.supervisor.action_compatible === true ? 'Oui' : 'Non'}</p>
         <p><strong>Raison :</strong> {agentResult.supervisor.reason}</p>
       </div>
       {agentResult.supervisor.decision === 'human_review' && <p className="notice notice-error"><strong>Intervention humaine requise.</strong></p>}

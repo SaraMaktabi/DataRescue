@@ -9,7 +9,11 @@ from src.agents.config import AGENT_MODEL
 def run_agents(incident: dict) -> dict:
     diagnosis = diagnosis_agent(incident)
     supervisor = supervisor_agent(incident, diagnosis)
-    recovery = recovery_agent(incident, diagnosis) if supervisor.decision == "recovery" else None
+    recovery = (
+        recovery_agent(incident, diagnosis)
+        if supervisor.decision == "recovery" and supervisor.action_compatible
+        else None
+    )
     return {
         "diagnosis": diagnosis.model_dump(),
         "supervisor": supervisor.model_dump(),

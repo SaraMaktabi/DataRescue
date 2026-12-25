@@ -11,7 +11,8 @@ INCIDENT = {"task": "silver_clean", "error": "Missing column amount"}
 def diagnosis(action="rename_column", confidence=0.95, evidence=None, review=False):
     return agents.DiagnosisResult(
         cause="amount renommée", confidence=confidence, evidence=evidence or ["transaction_amount observée"],
-        recommended_action=action, requires_human_review=review,
+        recommended_action=action, suggested_solution="Renommer la colonne source.",
+        requires_human_review=review,
     )
 
 
@@ -23,7 +24,9 @@ def test_diagnosis_is_structured_and_model_can_be_mocked(monkeypatch):
 
 def test_supervisor_allows_preparation(monkeypatch):
     monkeypatch.setattr(agents, "ask_ollama", lambda *args, **kwargs: (diagnosis(), "local"))
-    assert agents.supervisor_agent(INCIDENT, diagnosis()).decision == "recovery"
+    decision = agents.supervisor_agent(INCIDENT, diagnosis())
+    assert decision.decision == "recovery"
+    assert decision.action_compatible is True
 
 
 def test_supervisor_requires_review_for_low_confidence():
@@ -33,6 +36,43 @@ def test_supervisor_requires_review_for_low_confidence():
 def test_workflow_has_no_recovery_on_human_review(monkeypatch):
     monkeypatch.setattr(agents, "ask_ollama", lambda *args, **kwargs: (diagnosis(review=True), "local"))
     assert run_agents(INCIDENT)["recovery"] is None
+
+
+def test_incompatible_action_requires_review_and_skips_recovery(monkeypatch):
+    diagnosis_result = agents.DiagnosisResult(
+        cause="nested payload serialization failure", confidence=0.95,
+        evidence=["Nested payload could not be serialized."],
+        recommended_action="rename_column",
+        suggested_solution="Normaliser ou aplatir la structure imbriquée.",
+        requires_human_review=False,
+    )
+    monkeypatch.setattr(agents, "ask_ollama", lambda *args, **kwargs: (diagnosis_result, "local"))
+    monkeypatch.setattr(agents, "recovery_agent", lambda *_: pytest.fail("Recovery Agent ne doit pas être appelé."))
+    result = run_agents({"error": "nested payload serialization failure"})
+    assert result["supervisor"]["action_compatible"] is False
+    assert result["supervisor"]["decision"] == "human_review"
+    assert result["diagnosis"]["suggested_solution"]
+    assert result["recovery"] is None
+
+
+def test_low_confidence_and_missing_evidence_are_incompatible():
+    low_confidence = agents.supervisor_agent(INCIDENT, diagnosis(confidence=0.4))
+    no_evidence = agents.supervisor_agent(INCIDENT, diagnosis().model_copy(update={"evidence": []}))
+    assert (low_confidence.decision, low_confidence.action_compatible) == ("human_review", False)
+    assert (no_evidence.decision, no_evidence.action_compatible) == ("human_review", False)
+
+
+def test_legacy_diagnosis_and_supervisor_payloads_remain_readable():
+    parsed_diagnosis = agents.DiagnosisResult.model_validate({
+        "cause": "amount renommée", "confidence": 0.9,
+        "evidence": ["transaction_amount observée"],
+        "recommended_action": "rename_column", "requires_human_review": False,
+    })
+    parsed_supervisor = agents.SupervisorDecision.model_validate({
+        "decision": "human_review", "reason": "ancien format",
+    })
+    assert parsed_diagnosis.suggested_solution == ""
+    assert parsed_supervisor.action_compatible is False
 
 
 def test_recovery_rejects_unsafe_plan():
