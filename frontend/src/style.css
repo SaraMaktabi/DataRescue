@@ -9,15 +9,8 @@
 
 :root[data-theme="dark"] .app { --glow-rose: #3a1424; --glow-violet: #22143a; --glow-rose-soft: #2a1019; }
 
-/* Logo ReFlow : image utilisée comme masque, colorée par la couleur du texte. */
-.brand-mask {
-  display: inline-block;
-  flex: none;
-  vertical-align: middle;
-  background: currentColor;
-  -webkit-mask: var(--brand-src) center / contain no-repeat;
-  mask: var(--brand-src) center / contain no-repeat;
-}
+/* Nom ReFlow, en texte. */
+.brand-logo { font-weight: 780; letter-spacing: -.055em; line-height: 1; white-space: nowrap; }
 
 /* Bouton de changement de thème (accueil et tableau de bord). */
 .theme-toggle {
