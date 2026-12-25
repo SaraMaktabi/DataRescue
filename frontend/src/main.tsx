@@ -33,12 +33,14 @@ const pages = {
 }
 type Page = keyof typeof pages
 const primaryPages = ['#supervision', '#atelier-cloture', '#reception', '#incidents', '#journal'] as const
+const adminPages = ['#admin', '#journal'] as const
 const technicalPages = ['#airflow', '#pipeline-cloture'] as const
 const landingSections = new Set(['#pipeline', '#alertes', '#reprise', '#agents'])
 
 function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLogout: () => void }) {
   const user = useUser()
   const { operate, administer } = useRights()
+  const idle = page === '#admin' // Cette page ne lit pas les exécutions.
   const [rows, setRows] = useState<Execution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -52,6 +54,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
   }, [])
 
   useEffect(() => {
+    if (idle) return
     const request = new AbortController()
     async function load() {
       try {
@@ -68,7 +71,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
     }
     void load()
     return () => request.abort()
-  }, [revision])
+  }, [revision, idle])
 
   const todo = updated ? inboxItems(rows, []).filter(item => item.filter === 'todo').length : 0
 
@@ -83,18 +86,18 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
       document.getElementById('dashboard-main')?.focus()
     }}>Aller au contenu</a>
     <aside className="dashboard-sidebar">
-      <a className="sidebar-brand" href="#supervision" aria-label={`${brandName}, vue d’ensemble`}><Brand size={26} /></a>
+      <a className="sidebar-brand" href={administer ? '#admin' : '#supervision'} aria-label={brandName}><Brand size={26} /></a>
       <nav aria-label={`Navigation de ${brandName}`}>
-        {[...primaryPages, ...(administer ? ['#admin'] as const : [])].map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
+        {(administer ? adminPages : primaryPages).map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
           <NavIcon page={href} /><span>{pages[href].title}</span>
           {href === '#reception' && todo > 0 && <b className="nav-badge" aria-label={`${todo} incidents à traiter`}>{todo}</b>}
         </a>)}
-        <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
+        {!administer && <details className="sidebar-tools" open={technicalPages.some(item => item === page)}>
           <summary>Outils techniques</summary>
           {technicalPages.map(href => <a key={href} href={href} aria-current={href === page ? 'page' : undefined}>
             <NavIcon page={href} /><span>{pages[href].title}</span>
           </a>)}
-        </details>
+        </details>}
       </nav>
       <div className="sidebar-user">
         <span className="team-avatar" aria-hidden="true">{user.name.slice(0, 1).toUpperCase()}</span>
@@ -109,7 +112,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
       <div className="dashboard-content" key={page}>
         {page !== '#atelier-cloture' && <header className="page-header">
           <div><h1>{pages[page].title}</h1><p>{pages[page].subtitle}</p></div>
-          <div className="refresh-control">
+          {page !== '#admin' && <div className="refresh-control">
             <div className="header-actions">
               {page === '#supervision' && operate && <a className="button button-primary" href="#atelier-cloture">Nouvelle clôture <span aria-hidden="true">→</span></a>}
               <button className="button button-secondary" onClick={refresh} disabled={loading}>
@@ -117,7 +120,7 @@ function Dashboard({ page, route, onLogout }: { page: Page; route: string; onLog
               </button>
             </div>
             {updated && <time dateTime={updated.toISOString()} title="Heure du Maroc">Mis à jour le {date.format(updated)}</time>}
-          </div>
+          </div>}
         </header>}
         {error && <p className="notice notice-error" role="alert">{error}</p>}
         {loading && !updated && page !== '#atelier-cloture' && page !== '#admin' && <div className="page-skeleton" role="status" aria-label="Chargement des résultats Airflow">
@@ -179,7 +182,7 @@ function App() {
   if (error) return <p className="notice notice-error" role="alert">{error}</p>
   if (user === undefined) return null
   if (!user) return <Login onLogin={setUser} />
-  return <UserProvider value={user}><Dashboard page={page} route={route} onLogout={() => void logout()} /></UserProvider>
+  return <UserProvider value={user}><Dashboard page={user.role === 'admin' && page !== '#journal' ? '#admin' : page} route={route} onLogout={() => void logout()} /></UserProvider>
 }
 
 const root = document.getElementById('root')

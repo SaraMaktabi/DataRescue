@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { date } from './airflow'
 import { apiJson, roleHints, roleLabels, useUser, type Role } from './auth'
 
 type Account = { username: string; name: string; role: Role; active: boolean; created_at: string }
+type AccountEvent = { id: number; author: string; action: string; created_at: string }
+type AccountsData = { users: Account[]; events: AccountEvent[] }
 type Service = { name: string; ok: boolean; detail: string }
 const roles = Object.keys(roleLabels) as Role[]
 const minPassword = 10
@@ -65,7 +68,7 @@ function AccountRow({ account, pending, onChange }: {
 }
 
 function Accounts() {
-  const [accounts, setAccounts] = useState<Account[] | null>(null)
+  const [data, setData] = useState<AccountsData | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
@@ -73,8 +76,8 @@ function Accounts() {
 
   useEffect(() => {
     let active = true
-    apiJson<{ users: Account[] }>('/api/admin/users')
-      .then(data => { if (active) setAccounts(data.users) })
+    apiJson<AccountsData>('/api/admin/users')
+      .then(loaded => { if (active) setData(loaded) })
       .catch(() => { if (active) setError('Liste des comptes indisponible.') })
     return () => { active = false }
   }, [])
@@ -84,7 +87,7 @@ function Accounts() {
     setError('')
     setFeedback('')
     try {
-      setAccounts((await apiJson<{ users: Account[] }>(path, body)).users)
+      setData(await apiJson<AccountsData>(path, body))
       setFeedback(message)
       return true
     } catch (failure) {
@@ -102,11 +105,11 @@ function Accounts() {
     }
   }
 
-  return <section className="panel admin-section" aria-labelledby="accounts-title">
+  return <><section className="panel admin-section" aria-labelledby="accounts-title">
     <header><h2 id="accounts-title">Comptes</h2></header>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {feedback && <p className="team-feedback" role="status">{feedback}</p>}
-    {accounts && <ul className="admin-accounts">{accounts.map(account => <AccountRow key={account.username} account={account}
+    {data && <ul className="admin-accounts">{data.users.map(account => <AccountRow key={account.username} account={account}
       pending={pending} onChange={(change, message) => save(`/api/admin/users/${encodeURIComponent(account.username)}`, change, message)} />)}</ul>}
     <form className="admin-create" onSubmit={create}>
       <h3>Ajouter une personne</h3>
@@ -123,6 +126,13 @@ function Accounts() {
       <button className="button button-primary" disabled={pending}>Créer le compte</button>
     </form>
   </section>
+  {data && <section className="panel admin-section" aria-labelledby="account-journal-title">
+    <header><h2 id="account-journal-title">Journal des comptes</h2></header>
+    {data.events.length ? <ol className="admin-journal">{data.events.map(event => <li key={event.id}>
+      <time dateTime={event.created_at}>{date.format(new Date(event.created_at))}</time>
+      <span>{event.action}</span><small>par {event.author}</small></li>)}</ol>
+      : <p>Aucun changement enregistré.</p>}
+  </section>}</>
 }
 
 export default function AdminPage() {

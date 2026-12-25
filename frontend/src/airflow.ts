@@ -65,6 +65,8 @@ export type Diagnosis = {
   validation: string
 })
 
+export type AssignmentRequest = { assignee: string; author: string; created_at: string }
+
 export type IncidentDecision = {
   outcome: 'resolved' | 'rejected'; author: string; reason: string; created_at: string
 }
@@ -113,6 +115,7 @@ export type Execution = {
   diagnosis: Diagnosis | null
   recovery?: Recovery | null
   assignee?: string | null
+  assignment_request?: AssignmentRequest | null
   decision?: IncidentDecision | null
   launched_by?: string | null
 }

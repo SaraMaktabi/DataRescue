@@ -147,3 +147,14 @@
   .sidebar-home { min-height: 36px; }
   .incident-path { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
 }
+.incident-owner[data-pending="true"] { border: 1px dashed currentColor; background: none; }
+.assignment-state { display: grid; gap: 8px; margin: 10px 0 16px; font-size: .88rem; }
+.assignment-state p { margin: 0; }
+.assignment-state time { color: var(--dim); font-size: .78rem; }
+.assignment-request { display: grid; gap: 8px; justify-items: start; padding: 12px; border: 1px dashed var(--accent); border-radius: 11px; }
+.assignment-request p time { display: block; }
+.assignment-request div { display: flex; flex-wrap: wrap; gap: 8px; }
+.assignment-state summary { width: fit-content; cursor: pointer; color: var(--accent); font-weight: 700; }
+.assignment-state ol { display: grid; gap: 4px; padding: 0; margin: 8px 0 0; list-style: none; }
+.assignment-state .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.assignment-state p .link-button { margin-left: 10px; }

@@ -24,16 +24,75 @@ def test_workspace_is_scoped_to_an_incident_and_notes_are_idempotent(monkeypatch
     create_user("samira", "Samira", "operator", "mot-de-passe-test", "Test")
 
     assert client.post(f"{base}/assignment", json={**reference, "run_id": "absent", "assignee": "Samira"}).status_code == 404
-    assert client.post(f"{base}/assignment", json={**reference, "assignee": " Samira "}).json()["assignee"] == "Samira"
+    assert client.post(f"{base}/assignment", json={**reference, "assignee": " Samira "}).json()["request"]["assignee"] == "Samira"
     assert client.post(f"{base}/assignment", json={**reference, "assignee": "Inconnue"}).status_code == 422
     note = {**reference, "note_id": "10000000-0000-0000-0000-000000000001", "body": "Fichier vérifié."}
     for _ in range(2):
         assert client.post(f"{base}/notes", json=note).status_code == 200
 
     workspace = client.post(f"{base}/workspace", json=reference).json()
-    assert workspace["assignee"] == "Samira"
+    assert workspace["assignee"] is None
     assert [(note["author"], note["body"]) for note in workspace["notes"]] == [("Malak", "Fichier vérifié.")]
-    assert incident_workspace.assigned_incidents() == {("closing", "one", "silver"): "Samira"}
+    state = incident_workspace.assigned_incidents()["closing", "one", "silver"]
+    assert (state["assignee"], state["request"]["author"]) == (None, "Malak")
+
+
+def assignment_client(monkeypatch, tmp_path):
+    reference = {"dag_id": "closing", "run_id": "one", "task_id": "silver"}
+    monkeypatch.setattr(incident_workspace, "WORKSPACE_DB", tmp_path / "workspace.sqlite")
+    monkeypatch.setattr(incident_workspace, "collected_runs", lambda _: [{**reference, "diagnosis": {"id": "R1"}}])
+    app = FastAPI()
+    app.include_router(incident_workspace.router)
+    users = {
+        "Malak": MANAGER,
+        "Samira": User(username="samira", name="Samira", role="operator"),
+        "Karim": User(username="karim", name="Karim", role="operator"),
+    }
+    for user in users.values():
+        create_user(user.username, user.name, user.role, "mot-de-passe-test", "Test")
+    client = TestClient(app)
+
+    def send(author, path="", **fields):
+        app.dependency_overrides[current_user] = lambda: users[author]
+        return client.post(f"/api/airflow/incidents/assignment{path}", json={**reference, **fields})
+
+    return send
+
+
+def test_nobody_is_in_charge_without_their_own_agreement(monkeypatch, tmp_path):
+    send = assignment_client(monkeypatch, tmp_path)
+    assert send("Karim", assignee="Samira").json()["assignee"] is None
+    assert send("Karim", assignee="Samira").status_code == 409
+    for someone_else in ("Karim", "Malak"):  # Ni le demandeur, ni un responsable.
+        assert send(someone_else, "/reply", action="accepted").status_code == 403
+        assert send(someone_else, "/reply", action="refused").status_code == 403
+    accepted = send("Samira", "/reply", action="accepted").json()
+    assert (accepted["assignee"], accepted["request"]) == ("Samira", None)
+    assert send("Samira", "/reply", action="accepted").status_code == 409
+    assert [(event["action"], event["author"]) for event in accepted["history"]] == [
+        ("accepted", "Samira"), ("requested", "Karim"),
+    ]
+    titles = [event["title"] for event in governance.assignment_events(incident_workspace.WORKSPACE_DB)]
+    assert titles == ["Prise en charge demandée à Samira", "Prise en charge acceptée par Samira"]
+
+
+def test_current_owner_stays_until_the_next_person_accepts(monkeypatch, tmp_path):
+    send = assignment_client(monkeypatch, tmp_path)
+    assert send("Karim", assignee="Karim").json()["assignee"] == "Karim"
+    pending = send("Karim", assignee="Samira").json()
+    assert (pending["assignee"], pending["request"]["assignee"]) == ("Karim", "Samira")
+    refused = send("Samira", "/reply", action="refused").json()
+    assert (refused["assignee"], refused["request"]) == ("Karim", None)
+    assert send("Samira", "/reply", action="released").status_code == 403
+    assert send("Karim", "/reply", action="released").json()["assignee"] is None
+
+
+def test_only_the_requester_or_a_manager_cancels_a_request(monkeypatch, tmp_path):
+    send = assignment_client(monkeypatch, tmp_path)
+    send("Karim", assignee="Malak")
+    assert send("Samira", "/reply", action="cancelled").status_code == 403
+    assert send("Karim", "/reply", action="cancelled").json()["request"] is None
+    assert send("Malak", "/reply", action="accepted").status_code == 409
 
 
 def decision_client(monkeypatch, tmp_path, rows):

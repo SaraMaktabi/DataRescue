@@ -50,12 +50,6 @@ def test_every_route_requires_a_session(connect):
         "/api/admin/users", "/api/admin/users/x", "/api/admin/services",
     }),
     ("manager", {"/api/admin/users", "/api/admin/users/x", "/api/admin/services"}),
-    ("admin", {
-        "/api/airflow/recoveries", "/api/airflow/incidents/decision", "/api/repairs/x", "/api/prevention/x",
-        "/api/airflow/closings", "/api/airflow/closings/import/preview", "/api/airflow/closings/import/x",
-        "/api/airflow/sandboxes", "/api/airflow/incidents/agent", "/api/airflow/incidents/agents",
-        "/api/airflow/incidents/assignment", "/api/airflow/incidents/notes", "/api/diagnostics/x/analysis",
-    }),
 ])
 def test_each_role_is_limited_by_the_server(connect, monkeypatch, role, refused):
     # Les requêtes sont vides : une action permise s'arrête donc à la validation, sans effet.
@@ -66,6 +60,18 @@ def test_each_role_is_limited_by_the_server(connect, monkeypatch, role, refused)
             if (method == "POST" or path.startswith("/api/admin")) and path not in ("/api/auth/login", "/api/auth/logout")
             and client.request(method, path).status_code == 403}
     assert seen == refused
+
+
+def test_admin_only_reaches_accounts_services_and_journal(connect, monkeypatch):
+    monkeypatch.setattr(admin, "airflow_status", lambda: (True, ""))
+    monkeypatch.setattr(admin, "ollama_status", lambda: (True, ""))
+    client = connect("admin")
+    for method, path in api_routes():
+        if path.startswith("/api/auth/"):
+            continue
+        refused = client.request(method, path).status_code == 403
+        allowed = path.startswith("/api/admin/") or path in ("/api/audit", "/api/airflow/executions")
+        assert refused != allowed, (method, path)
 
 
 def test_login_errors_do_not_reveal_accounts_and_are_limited(connect):
@@ -117,5 +123,7 @@ def test_admin_changes_apply_immediately_and_are_audited(connect):
     assert boss.post("/api/admin/users", json=new).status_code == 201
     assert boss.post("/api/admin/users", json={**new, "username": "autre"}).status_code == 409
     assert "password" not in boss.get("/api/admin/users").json()["users"][0]
-    details = [event["detail"] for event in boss.get("/api/audit").json()["events"]]
+    events = boss.get("/api/admin/users").json()["events"]
+    assert ("Admin", "Compte désactivé : Operator") in [(event["author"], event["action"]) for event in events]
+    details = [event["detail"] for event in connect("manager").get("/api/audit").json()["events"]]
     assert "Compte désactivé : Operator · par Admin" in details

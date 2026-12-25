@@ -49,3 +49,6 @@
   .admin-accounts li { grid-template-columns: minmax(0, 1fr); }
   .sidebar-user { margin-top: 0; padding: 4px 6px; }
 }
+.admin-journal { display: grid; max-height: 340px; overflow-y: auto; padding: 0; margin: 0; list-style: none; }
+.admin-journal li { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: .86rem; }
+.admin-journal :is(time, small) { color: var(--dim); font-size: .78rem; }

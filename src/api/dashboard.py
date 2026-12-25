@@ -259,7 +259,9 @@ def airflow_executions() -> dict:
         if row["source"] == "sandbox":
             row["launched_by"] = launched.get(row["run_id"], {}).get("name")
         if row["diagnosis"]:
-            row["assignee"] = assignments.get((row["dag_id"], row["run_id"], row["task_id"]))
+            assignment = assignments.get((row["dag_id"], row["run_id"], row["task_id"])) or {}
+            row["assignee"] = assignment.get("assignee")
+            row["assignment_request"] = assignment.get("request")
     attach_decisions(rows)
     return {"executions": rows}
 

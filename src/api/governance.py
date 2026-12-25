@@ -142,6 +142,38 @@ def decision_events(path: Path) -> list[dict]:
     } for row in rows]
 
 
+ASSIGNMENT_TITLES = {
+    "requested": "Prise en charge demandée à {assignee}",
+    "accepted": "Prise en charge acceptée par {assignee}",
+    "refused": "Prise en charge refusée par {assignee}",
+    "cancelled": "Demande à {assignee} annulée",
+    "taken": "Incident pris en charge par {assignee}",
+    "released": "{assignee} n’est plus en charge",
+}
+
+
+def assignment_events(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path)) as database:
+        database.row_factory = sqlite3.Row
+        if not database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assignment_events'"
+        ).fetchone():
+            return []
+        rows = database.execute("SELECT * FROM assignment_events").fetchall()
+    return [{
+        "id": f"assignment:{row['id']}",
+        "at": row["created_at"],
+        "kind": "human",
+        "decision": "assigned",
+        "title": ASSIGNMENT_TITLES[row["action"]].format(assignee=row["assignee"]),
+        "detail": f"Par {row['author']}",
+        "run": {"dag_id": row["dag_id"], "run_id": row["run_id"], "task_id": row["task_id"]},
+        "trace": {"action": row["action"], "personne": row["assignee"], "auteur": row["author"]},
+    } for row in rows]
+
+
 LAUNCH_TITLES = {"closing": "Clôture lancée", "sandbox": "Test en bac à sable lancé"}
 
 
@@ -195,7 +227,7 @@ def audit() -> dict:
     """Décisions enregistrées hors des exécutions Airflow : agent LLM, notes, mesures confirmées."""
     events = [
         *agent_events(AGENT_ANALYSES_DIR), *note_events(WORKSPACE_DB), *decision_events(WORKSPACE_DB),
-        *simulation_events(SIMULATION_DBS), *account_events(),
+        *assignment_events(WORKSPACE_DB), *simulation_events(SIMULATION_DBS), *account_events(),
     ]
     events.sort(key=lambda event: event["at"], reverse=True)
     return {"events": events}

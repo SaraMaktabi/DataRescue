@@ -34,7 +34,10 @@ class UserChange(BaseModel):
 def users() -> dict:
     with closing(auth.open_accounts()) as database:
         rows = database.execute("SELECT username, name, role, active, created_at FROM users ORDER BY name")
-        return {"users": [{**dict(row), "active": bool(row["active"])} for row in rows]}
+        events = database.execute(
+            "SELECT id, author, action, created_at FROM account_events ORDER BY id DESC LIMIT 200")
+        return {"users": [{**dict(row), "active": bool(row["active"])} for row in rows],
+                "events": [dict(event) for event in events]}
 
 
 @router.post("/users", status_code=201)

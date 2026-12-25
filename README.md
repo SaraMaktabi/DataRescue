@@ -25,7 +25,10 @@ demande chaque mot de passe, ou en génère un si tu laisses vide :
 | --- | --- |
 | Opérateur | consulter, lancer une clôture, analyser, tester un correctif, écrire une note |
 | Responsable | les droits de l’opérateur, approuver une reprise, clore ou rouvrir un incident |
-| Admin | consulter, gérer les comptes, vérifier Airflow, Ollama et le modèle ML |
+| Admin | gérer les comptes, lire le journal d’audit, vérifier Airflow, Ollama et le modèle ML ; aucun accès aux dossiers ni aux rapports |
+
+Chacun peut prendre un incident en charge ou le demander à une autre personne, qui
+doit accepter. Personne ne peut répondre à sa place, et l’historique est conservé.
 
 Le serveur vérifie chaque droit. **Double contrôle** : la personne qui a lancé le
 test d’un correctif ne peut pas approuver sa reprise. Les comptes sont dans
